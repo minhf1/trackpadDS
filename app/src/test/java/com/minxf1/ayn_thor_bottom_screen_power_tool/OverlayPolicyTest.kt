@@ -6,7 +6,7 @@ import org.junit.Test
 class OverlayPolicyTest {
     @Test fun removingRecoveryControlsClearsInaccessibleModes() {
         val enabled = setOf(Flag.DRAG_MODE_ENABLED, Flag.HIDE_FLOATING_DISABLE_COMPONENT)
-        val current = OverlayPolicy(hidden = true, manualPassThrough = true, editing = true)
+        val current = OverlayPolicy(hidden = true, passThrough = true, editing = true)
         val refreshed = current.refresh { it in enabled }
         assertTrue(refreshed.navigation)
         assertFalse(refreshed.editing)
@@ -15,7 +15,7 @@ class OverlayPolicyTest {
     }
 
     @Test fun everySettingsRefreshRespectsManualPassThrough() {
-        val current = OverlayPolicy(manualPassThrough = true)
+        val current = OverlayPolicy(passThrough = true)
         for (changed in Flag.entries.filterNot { it == Flag.SHOW_HIDE_BTN }) {
             val result = current.refresh { if (it == changed) !it.default else it.default }
             assertFalse(changed.key, result.padTouchable(true))
@@ -27,7 +27,7 @@ class OverlayPolicyTest {
 
     @Test fun settingsRefreshCannotRestoreTouchDuringPassThrough() {
         for (nav in listOf(false, true)) {
-            val policy = OverlayPolicy(navigation = nav, manualPassThrough = true)
+            val policy = OverlayPolicy(navigation = nav, passThrough = true)
             assertFalse(policy.padTouchable(enabled = true))
             assertFalse(policy.buttonTouchable(Control.STOP))
             assertTrue(policy.buttonTouchable(Control.HIDE))
@@ -35,13 +35,41 @@ class OverlayPolicyTest {
         assertFalse(OverlayPolicy().padTouchable(enabled = false))
     }
 
-    @Test fun hideCanDisableInputWithoutInvertingManualPassThrough() {
-        val hidden = OverlayPolicy(hidden = true, disableWhenHidden = true)
+    @Test fun holdingTheEyeTogglesTouchWithoutRevealingHiddenControls() {
+        fun checkState(policy: OverlayPolicy, visible: Boolean, interactive: Boolean) {
+            assertEquals(visible, policy.showPads)
+            assertEquals(visible, policy.buttonVisible(Control.CLICK))
+            assertEquals(interactive, policy.padTouchable(true))
+            assertFalse(policy.padTouchable(false))
+            assertEquals(interactive, policy.buttonTouchable(Control.CLICK))
+            assertTrue(policy.buttonVisible(Control.HIDE))
+            assertTrue(policy.buttonTouchable(Control.HIDE))
+        }
+
+        val initial = OverlayPolicy(disableWhenHidden = true)
+        checkState(initial, visible = true, interactive = true)
+        val hidden = initial.toggleVisibility()
+        checkState(hidden, visible = false, interactive = false)
+        val active = hidden.toggleInteraction()
+        checkState(active, visible = false, interactive = true)
+        val refreshed = active.refresh { it == Flag.SHOW_HIDE_BTN || it == Flag.HIDE_FLOATING_DISABLE_COMPONENT }
+        checkState(refreshed, visible = false, interactive = true)
+        checkState(refreshed.toggleVisibility(), visible = true, interactive = true)
+        val inactive = refreshed.toggleInteraction()
+        checkState(inactive, visible = false, interactive = false)
+        checkState(inactive.toggleVisibility(), visible = true, interactive = true)
+    }
+
+    @Test fun visibilityAlonePreservesInteractionWhenAutoDisableIsOff() {
+        val initial = OverlayPolicy()
+        assertTrue(initial.toggleVisibility().padTouchable(true))
+        val inactive = initial.toggleInteraction()
+        assertTrue(inactive.showPads)
+        assertFalse(inactive.padTouchable(true))
+        val hidden = inactive.toggleVisibility()
         assertFalse(hidden.padTouchable(true))
-        assertTrue(hidden.buttonTouchable(Control.HIDE))
-        assertTrue(hidden.copy(hidden = false).padTouchable(true))
-        assertFalse(hidden.copy(manualPassThrough = true).padTouchable(true))
-        assertFalse(hidden.copy(manualPassThrough = true, hidden = false).padTouchable(true))
+        assertEquals(inactive, hidden.toggleVisibility())
+        assertEquals(initial, hidden.toggleInteraction().toggleVisibility())
     }
 
     @Test fun blackoutRetainsBlindInputAndRecovery() {

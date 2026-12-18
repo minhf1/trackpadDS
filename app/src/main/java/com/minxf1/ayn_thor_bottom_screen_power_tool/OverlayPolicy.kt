@@ -6,7 +6,7 @@ data class OverlayPolicy(
     val navigation: Boolean = true,
     val editing: Boolean = false,
     val hidden: Boolean = false,
-    val manualPassThrough: Boolean = false,
+    val passThrough: Boolean = false,
     val disableWhenHidden: Boolean = false,
     val blackout: Boolean = false,
     val keepControls: Boolean = false,
@@ -14,12 +14,19 @@ data class OverlayPolicy(
     val upperBulb: Boolean = false
 ) {
     private val blind = blackout && keepControls
-    private val passThrough = manualPassThrough || (hidden && disableWhenHidden)
     val showUpperBulb = blackout && hideLowerBulb && upperBulb
     val showPads = !hidden && !blind
     val showHeaders = showPads && !navigation
     val showHandles = showPads && editing
     val allowGestures = !editing || blackout
+
+    // Auto-disable applies on an eye tap. A later hold can override it even while hidden.
+    fun toggleVisibility(): OverlayPolicy {
+        val nextHidden = !hidden
+        return copy(hidden = nextHidden, passThrough = if (disableWhenHidden) nextHidden else passThrough)
+    }
+
+    fun toggleInteraction() = copy(passThrough = !passThrough)
 
     fun refresh(read: (Flag) -> Boolean): OverlayPolicy {
         val hasHide = read(Flag.SHOW_HIDE_BTN)
@@ -27,7 +34,7 @@ data class OverlayPolicy(
             navigation = !read(Flag.SHOW_NAV_BUTTONS) || read(Flag.NAV_BUTTONS_ENABLED),
             editing = read(Flag.SHOW_DRAG_BTN) && read(Flag.DRAG_MODE_ENABLED),
             hidden = hasHide && hidden,
-            manualPassThrough = hasHide && manualPassThrough,
+            passThrough = hasHide && passThrough,
             disableWhenHidden = read(Flag.HIDE_FLOATING_DISABLE_COMPONENT),
             blackout = read(Flag.LIGHT_OVERLAY_ENABLED),
             keepControls = read(Flag.LIGHT_OFF_KEEP_CONTROLS),

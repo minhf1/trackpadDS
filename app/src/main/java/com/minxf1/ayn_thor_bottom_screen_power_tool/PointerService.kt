@@ -770,7 +770,7 @@ class PointerService : Service() {
             bindDrag(view, wm, lp, control.positionKey, allowTap = control == Control.DRAG)
             when (control) {
                 Control.HIDE -> view.setOnLongClickListener {
-                    policy = policy.copy(manualPassThrough = !policy.manualPassThrough)
+                    policy = policy.toggleInteraction()
                     renderControls()
                     true
                 }
@@ -805,7 +805,7 @@ class PointerService : Service() {
             Control.ZOOM_IN -> service?.zoomInAt(cursor.x, cursor.y, cursor.displayW, cursor.displayH)
             Control.ZOOM_OUT -> service?.zoomOutAt(cursor.x, cursor.y, cursor.displayW, cursor.displayH)
             Control.HIDE -> {
-                policy = policy.copy(hidden = !policy.hidden)
+                policy = policy.toggleVisibility()
                 renderControls()
             }
             Control.SWAP -> Unit // Experimental control has no safe app selection yet.
