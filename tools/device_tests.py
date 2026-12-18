@@ -17,6 +17,7 @@ APP = "com.example.ayn_thor_bottom_screen_power_tool.automation"
 TEST = f"{APP}.test"
 SOURCE = "com.minxf1.ayn_thor_bottom_screen_power_tool"
 RUNNER = f"{TEST}/androidx.test.runner.AndroidJUnitRunner"
+SUPPORT_CLASSES = ("LayoutMigrationTests", "CursorDecoderTests", "CursorLibraryTests", "CursorEditorTests", "CursorOverlayTests")
 
 
 class RunError(Exception):
@@ -176,8 +177,9 @@ def preserve_accessibility(shell, user, register):
 
 def instrument(shell, user, profile, mirror=False, endurance=0):
     test_class = "EmulatorTests" if profile == "emulator" else "PhysicalThorTests"
-    # LayoutMigrationTests only touch the isolated package's own preferences.
-    selection = f"{SOURCE}.{test_class},{SOURCE}.LayoutMigrationTests"
+    # These standalone classes only touch the isolated package's own preferences and cursor library.
+    # CursorOverlayTests does not extend OverlayTests, so no base test runs twice.
+    selection = ",".join([f"{SOURCE}.{test_class}", *(f"{SOURCE}.{name}" for name in SUPPORT_CLASSES)])
     options = []
     if mirror:
         selection += f",{SOURCE}.PhysicalThorMirrorTests#mirrorCancelRetryForwardAndExit"
@@ -189,7 +191,8 @@ def instrument(shell, user, profile, mirror=False, endurance=0):
     if endurance:
         options += ["-e", "enduranceSeconds", str(endurance)]
     # The emulator suite adds lifecycle, lock and gesture-delivery tests, so allow more time.
-    base_timeout = 300 if mirror else 900 if profile == "emulator" else 420
+    # The cursor classes add a few minutes on each profile.
+    base_timeout = 480 if mirror else 1080 if profile == "emulator" else 600
     output = shell(
         "am", "instrument", "--user", user, "-w", "-r",
         "-e", "profile", profile, "-e", "class", selection, *options, RUNNER,
@@ -224,8 +227,12 @@ def instrument(shell, user, profile, mirror=False, endurance=0):
         per_class[name.split("#")[0]] = per_class.get(name.split("#")[0], 0) + 1
     if not per_class.get(test_class):
         raise RunError(f"No {test_class} test passed")
-    if not per_class.get("LayoutMigrationTests"):
-        raise RunError("No LayoutMigrationTests test passed")
+    for name in SUPPORT_CLASSES:
+        if not per_class.get(name):
+            raise RunError(f"No {name} test passed")
+    unexpected = set(per_class) - {test_class, *SUPPORT_CLASSES, "PhysicalThorMirrorTests"}
+    if unexpected:
+        raise RunError(f"Unexpected test classes ran: {', '.join(sorted(unexpected))}")
     mirror_tests = [name for name in passed if name.startswith("PhysicalThorMirrorTests#")]
     if mirror and mirror_tests != ["PhysicalThorMirrorTests#mirrorCancelRetryForwardAndExit"]:
         raise RunError("Expected exactly one passing physical mirror test")

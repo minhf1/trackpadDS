@@ -34,7 +34,16 @@ import android.util.DisplayMetrics
 import android.util.Log
 import java.lang.ref.WeakReference
 import androidx.core.content.edit
+import android.graphics.Bitmap
 import com.example.ayn_thor_bottom_screen_power_tool.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -75,6 +84,10 @@ class PointerService : Service() {
     private var ghostCursorView: CursorDotView? = null
     private var ghostCursorLp: WindowManager.LayoutParams? = null
     private var cursorBaseAlpha = PointerConstants.Alpha.CURSOR
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var cursorArt: CursorArt? = null
+    private var cursorArtKey: Pair<String, Int>? = null
+    private var cursorArtJob: Job? = null
 
     private var padWm: WindowManager? = null
     private data class OverlayWindow<T : View>(val view: T, val layout: WindowManager.LayoutParams)
@@ -252,6 +265,8 @@ class PointerService : Service() {
         autoClick.stop()
         mainHandler.removeCallbacks(lockRecheck)
         cursorController.cancel()
+        serviceScope.cancel()
+        cursorArtJob = null
         PointerBus.removeListener(cursorBusListener)
         uiPrefs.unregisterOnSharedPreferenceChangeListener(uiPrefListener)
         positionPrefs.unregisterOnSharedPreferenceChangeListener(positionPrefListener)
@@ -313,11 +328,7 @@ class PointerService : Service() {
         PointerBus.setDisplaySize(bounds.width(), bounds.height())
 
         val metrics = displayCtx.resources.displayMetrics
-        val sizePx = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            PointerConstants.Sizes.CURSOR_DP,
-            metrics
-        ).toInt()
+        val sizePx = cursorSizePx(metrics)
         fun cursorLayout() = WindowManager.LayoutParams(
             sizePx,
             sizePx,
@@ -878,7 +889,95 @@ class PointerService : Service() {
         safeUpdateViewLayout(wm, view, lp)
     }
 
+    private fun cursorSizePx(metrics: DisplayMetrics): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP,
+        uiPrefs[IntSetting.CURSOR_SIZE_DP].toFloat(),
+        metrics
+    ).toInt().coerceAtLeast(1)
+
+    // Resizes both windows live, without a service restart.
+    private fun applyCursorSize() {
+        val metrics = cursorView?.resources?.displayMetrics ?: return
+        val sizePx = cursorSizePx(metrics)
+        resizeCursorWindow(cursorView, cursorLp, sizePx)
+        resizeCursorWindow(ghostCursorView, ghostCursorLp, sizePx)
+    }
+
+    private fun resizeCursorWindow(view: CursorDotView?, lp: WindowManager.LayoutParams?, sizePx: Int) {
+        if (view == null || lp == null) return
+        if (lp.width != sizePx || lp.height != sizePx) {
+            lp.width = sizePx
+            lp.height = sizePx
+            if (view.parent != null) safeUpdateViewLayout(cursorWm, view, lp)
+        }
+        // A detached view (the idle ghost) still holds its construction-time params, which the
+        // hotspot reads before first layout. Share the window params so it sees the current size.
+        if (view.parent == null && view.layoutParams !== lp) view.layoutParams = lp
+    }
+
+    // Custom art is decoded once per (id, revision) off the main thread and shared by both windows.
+    private class CursorArt(
+        val id: String, val revision: Int, val bitmap: Bitmap, val hotX: Float, val hotY: Float, val tint: Boolean
+    )
+
+    private fun syncCursorArt() {
+        val id = uiPrefs.getString(CURSOR_ASSET_KEY, null).orEmpty()
+        val revision = uiPrefs.getInt(CURSOR_REVISION_KEY, 0)
+        if (id.isEmpty()) {
+            cursorArtJob?.cancel()
+            cursorArtJob = null
+            cursorArtKey = null
+            cursorArt = null
+            return
+        }
+        val key = id to revision
+        // Same key means loaded, loading or already failed. A revision bump retries a failure.
+        if (cursorArtKey == key) return
+        cursorArtJob?.cancel()
+        // Never keep showing another selection's art while the new one decodes. A revision bump of
+        // the same id keeps its previous art until the replacement arrives.
+        if (cursorArt?.id != id) {
+            cursorArt = null
+            applyCursorImage()
+            alignCursorToPointerBus()
+        }
+        cursorArtKey = key
+        cursorArtJob = serviceScope.launch {
+            val loaded = try {
+                val library = CursorLibrary(applicationContext)
+                val entry = library.list().firstOrNull { it.id == id }
+                if (entry == null) null else CursorArt(
+                    id, revision, library.load(id), entry.hotX, entry.hotY, entry.tint
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("PointerService", "Cursor image unavailable", error)
+                null
+            }
+            ensureActive() // Cancelled (superseded or service destroyed): skip the main-thread hop.
+            mainHandler.post {
+                // Drop stale results: service gone or selection/revision changed meanwhile.
+                if (instance !== this@PointerService || cursorArtKey != key) return@post
+                cursorArtJob = null
+                cursorArt = loaded // Null falls back to the built-in shape.
+                applyCursorImage()
+                alignCursorToPointerBus()
+            }
+        }
+    }
+
+    private fun applyCursorImage() {
+        val art = cursorArt
+        cursorView?.setCustomImage(art?.bitmap, art?.hotX ?: 0.5f, art?.hotY ?: 0.5f, art?.tint ?: false)
+        ghostCursorView?.setCustomImage(
+            art?.bitmap, art?.hotX ?: 0.5f, art?.hotY ?: 0.5f, art?.tint ?: false, ghost = true
+        )
+    }
+
     private fun updateCursorAppearance() {
+        applyCursorSize()
+        syncCursorArt()
         val usePointerShape = uiPrefs[Flag.CURSOR_USE_POINTER_SHAPE]
         val shape = if (usePointerShape) {
             CursorDotView.CursorShape.POINTER
@@ -907,6 +1006,7 @@ class PointerService : Service() {
         ghostCursorView?.setShape(shape)
         ghostCursorView?.setColors(ghostBase, ghostIndicator)
         ghostCursorView?.setEdge(edgePx, ghostEdge, edgeOpacityPct)
+        applyCursorImage()
         ghostCursorView?.alpha = cursorBaseAlpha
         alignCursorToPointerBus()
     }
@@ -928,8 +1028,9 @@ class PointerService : Service() {
         view: CursorDotView?, lp: WindowManager.LayoutParams?, x: Float, y: Float
     ): Boolean {
         if (view == null || lp == null) return false
-        val left = (x - view.getHotspotX()).toInt()
-        val top = (y - view.getHotspotY()).toInt()
+        // Round rather than truncate so negative offsets at the left/top edges do not drift by 1 px.
+        val left = Math.round(x - view.getHotspotX())
+        val top = Math.round(y - view.getHotspotY())
         if (lp.x == left && lp.y == top) return false
         lp.x = left
         lp.y = top

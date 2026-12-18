@@ -1,9 +1,15 @@
 package com.minxf1.ayn_thor_bottom_screen_power_tool
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.View
 import android.view.ViewGroup
@@ -42,8 +48,17 @@ internal class CursorDotView @JvmOverloads constructor(
     private val upPath = Path()
     private val downPath = Path()
     private val pointerPath = Path()
-    private var pointerTipX = 0f
-    private var pointerTipY = 0f
+    private var customBitmap: Bitmap? = null
+    private var customHotX = 0.5f
+    private var customHotY = 0.5f
+    private var customTint = false
+    private var customGhost = false
+    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val drawRect = RectF()
+
+    private companion object {
+        const val OPAQUE = 0xFF000000.toInt()
+    }
 
     // Constructor for programmatic sizing.
     constructor(ctx: Context, sizePx: Int) : this(ctx) {
@@ -62,6 +77,7 @@ internal class CursorDotView @JvmOverloads constructor(
         if (dotPaint.color == dotColor && indicatorPaint.color == indicatorColor) return
         dotPaint.color = dotColor
         indicatorPaint.color = indicatorColor
+        if (customBitmap != null && customTint) updateImageFilter()
         invalidate()
     }
 
@@ -72,7 +88,7 @@ internal class CursorDotView @JvmOverloads constructor(
         edgePaint.color = color
         edgePaint.strokeWidth = widthPx
         edgePaint.alpha = alpha
-        rebuildGeometry(width, height)
+        rebuildGeometry(boxWidth(), boxHeight())
         invalidate()
     }
 
@@ -82,12 +98,87 @@ internal class CursorDotView @JvmOverloads constructor(
         invalidate()
     }
 
+    /**
+     * Shows [bitmap] aspect-fitted in the view, or the built-in shape when null or unusable.
+     * [hotX]/[hotY] are normalized to the image rectangle. The bitmap is never copied or decoded here.
+     * [tint] recolors with the cursor color (gray for the ghost). A non-tinted ghost is desaturated.
+     */
+    fun setCustomImage(bitmap: Bitmap?, hotX: Float, hotY: Float, tint: Boolean, ghost: Boolean = false) {
+        val usable = bitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+        val hx = if (hotX.isFinite()) hotX.coerceIn(0f, 1f) else 0.5f
+        val hy = if (hotY.isFinite()) hotY.coerceIn(0f, 1f) else 0.5f
+        if (customBitmap === usable && customHotX == hx && customHotY == hy &&
+            customTint == tint && customGhost == ghost
+        ) return
+        customBitmap = usable
+        customHotX = hx
+        customHotY = hy
+        customTint = tint
+        customGhost = ghost
+        updateImageFilter()
+        invalidate()
+    }
+
+    private fun updateImageFilter() {
+        imagePaint.colorFilter = when {
+            customBitmap == null -> null
+            customTint -> PorterDuffColorFilter(dotPaint.color or OPAQUE, PorterDuff.Mode.SRC_IN)
+            customGhost -> ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            else -> null
+        }
+    }
+
+    // Size used for geometry. The window layout size is known before the first layout pass and is
+    // already updated while a resize is pending, so prefer it over the measured size.
+    private fun boxWidth(): Int = layoutParams?.width?.takeIf { it > 0 } ?: width
+    private fun boxHeight(): Int = layoutParams?.height?.takeIf { it > 0 } ?: height
+
+    // One-entry caches of the fitted image rectangle, keyed on box size and bitmap geometry. The
+    // layout slot serves hotspot queries (window size); the draw slot serves onDraw (actual size).
+    // They differ only while a resize is pending. Hits allocate nothing.
+    private class FitCache {
+        var boxW = -1
+        var boxH = -1
+        var bmpW = -1
+        var bmpH = -1
+        var left = 0f
+        var top = 0f
+        var w = 0f
+        var h = 0f
+
+        fun valid() = w > 0f && h > 0f
+
+        fun update(bw: Int, bh: Int, iw: Int, ih: Int) {
+            if (bw == boxW && bh == boxH && iw == bmpW && ih == bmpH) return
+            boxW = bw; boxH = bh; bmpW = iw; bmpH = ih
+            val r = CursorGeometry.fit(bw, bh, iw, ih)
+            left = r.left; top = r.top; w = r.width; h = r.height
+        }
+    }
+
+    private val layoutFit = FitCache()
+    private val drawFit = FitCache()
+
+    private fun layoutImageFit(): FitCache? {
+        val bmp = customBitmap ?: return null
+        layoutFit.update(boxWidth(), boxHeight(), bmp.width, bmp.height)
+        return layoutFit.takeIf { it.valid() }
+    }
+
     fun getHotspotX(): Float {
-        return if (cursorShape == CursorShape.POINTER) pointerTipX else width / 2f
+        layoutImageFit()?.let { return it.left + customHotX * it.w }
+        return if (cursorShape == CursorShape.POINTER) pointerInset(boxWidth(), boxHeight()) else boxWidth() / 2f
     }
 
     fun getHotspotY(): Float {
-        return if (cursorShape == CursorShape.POINTER) pointerTipY else height / 2f
+        layoutImageFit()?.let { return it.top + customHotY * it.h }
+        return if (cursorShape == CursorShape.POINTER) pointerInset(boxWidth(), boxHeight()) else boxHeight() / 2f
+    }
+
+    // Capped so a thick outline on a small cursor cannot squash the arrow body.
+    private fun pointerInset(w: Int, h: Int): Float {
+        val size = min(w, h).coerceAtLeast(0).toFloat()
+        return ((size * 0.08f) + (edgeWidthPx / 2f)).coerceAtMost(size * 0.3f)
     }
 
     fun getShape(): CursorShape = cursorShape
@@ -98,6 +189,7 @@ internal class CursorDotView @JvmOverloads constructor(
         setColors(other.dotPaint.color, other.indicatorPaint.color)
         setEdge(other.edgeWidthPx, other.edgePaint.color, ((other.edgePaint.alpha / 255f) * 100f).toInt())
         setShape(other.getShape())
+        setCustomImage(other.customBitmap, other.customHotX, other.customHotY, other.customTint, other.customGhost)
         invalidate()
     }
 
@@ -106,6 +198,16 @@ internal class CursorDotView @JvmOverloads constructor(
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
+
+        val bmp = customBitmap
+        val fit = drawFit
+        if (bmp != null) fit.update(width, height, bmp.width, bmp.height)
+        if (bmp != null && fit.valid()) {
+            val dst = drawRect
+            dst.set(fit.left, fit.top, fit.left + fit.w, fit.top + fit.h)
+            canvas.drawBitmap(bmp, null, dst, imagePaint)
+            return
+        }
 
         if (cursorShape == CursorShape.POINTER) {
             canvas.drawPath(pointerPath, dotPaint)
@@ -171,12 +273,10 @@ internal class CursorDotView @JvmOverloads constructor(
         downPath.lineTo(cx + triSize / 2f, cy + offset - triSize)
         downPath.close()
 
-        val inset = (size * 0.08f) + (edgeWidthPx / 2f)
+        val inset = pointerInset(w, h)
         val body = (size - inset * 2f).coerceAtLeast(1f)
         val tx = inset
         val ty = inset
-        pointerTipX = tx
-        pointerTipY = ty
         pointerPath.reset()
         pointerPath.moveTo(tx, ty)
         pointerPath.lineTo(tx + body * 0.66f, ty + body * 0.48f)

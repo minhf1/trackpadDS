@@ -48,6 +48,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidsvg)
     testImplementation(libs.junit)
     testImplementation(libs.gson)
     androidTestImplementation(libs.androidx.junit)

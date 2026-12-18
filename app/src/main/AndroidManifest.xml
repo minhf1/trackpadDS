@@ -36,6 +36,11 @@
             </intent-filter>
         </activity>
         <activity
+            android:name="com.minxf1.ayn_thor_bottom_screen_power_tool.CursorEditorActivity"
+            android:exported="false"
+            android:label="@string/cursor_editor_title"
+            android:theme="@style/Theme.AYN_Thor_bottom_screen_power_tool" />
+        <activity
             android:name="com.minxf1.ayn_thor_bottom_screen_power_tool.MirrorActivity"
             android:exported="false"
             android:excludeFromRecents="true"

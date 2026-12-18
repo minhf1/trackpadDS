@@ -10,7 +10,6 @@ object PointerConstants {
     }
 
     object Sizes {
-        const val CURSOR_DP = 36f
         const val MIRROR_TOUCH_DP = 20f
     }
 

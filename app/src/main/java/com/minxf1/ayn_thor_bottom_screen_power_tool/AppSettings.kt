@@ -66,6 +66,7 @@ enum class IntSetting(val key: String, val default: Int, val range: IntRange) {
     CURSOR_OPACITY("cursor_opacity", 100, 0..100),
     CURSOR_EDGE_DP("cursor_edge_dp", 1, 0..6),
     CURSOR_EDGE_OPACITY("cursor_edge_opacity", 100, 0..100),
+    CURSOR_SIZE_DP("cursor_size_dp", 36, 12..96),
     ZOOM_GESTURE_STRENGTH_PCT("zoom_gesture_strength_pct", 200, 50..200),
     ZOOM_GESTURE_DURATION_MS("zoom_gesture_duration_ms", 200, 80..600),
     CURSOR_COLOR_R("cursor_color_r", 0, 0..255),
@@ -109,6 +110,12 @@ fun SharedPreferences.toggle(flag: Flag) {
 }
 
 const val BUTTON_SIZE_KEY = "button_size"
+
+/** UI prefs string. Empty or absent selects the built-in pointer or dot. */
+const val CURSOR_ASSET_KEY = "cursor_asset_id"
+
+/** UI prefs Int. The library bumps it on update, delete and restore to invalidate caches. */
+const val CURSOR_REVISION_KEY = "cursor_library_revision"
 
 fun DisplayMetrics.buttonRange(): IntRange =
     dpToPx(UiConstants.Sizes.BUTTON_MIN)..dpToPx(UiConstants.Sizes.BUTTON_MAX)
