@@ -3,31 +3,29 @@ package com.minxf1.ayn_thor_bottom_screen_power_tool
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.os.Bundle
-import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.window.OnBackInvokedDispatcher
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.content.edit
 import com.example.ayn_thor_bottom_screen_power_tool.R
-import kotlin.math.abs
 
 class MirrorActivity : Activity() {
+    private var capture: MirrorSession? = null
     private var primaryW = 0
     private var primaryH = 0
     private val enableGestureExclusion = true
@@ -36,7 +34,7 @@ class MirrorActivity : Activity() {
     private var lockedX = 0f
     private var lockedY = 0f
     private var mirrorDragEnabled = false
-    private var mirrorDragButton: ImageButton? = null
+    private val mirrorButtons = mutableMapOf<MirrorControl, ImageButton>()
     private var mirrorRenderClick = true
     private var lastRootW = 0
     private var lastRootH = 0
@@ -44,10 +42,42 @@ class MirrorActivity : Activity() {
     private var mirrorDownY = 0f
     private var mirrorDownTimeMs = 0L
     private var mirrorMoved = false
+    private var displayListener: DisplayManager.DisplayListener? = null
 
-    // onCreate.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val session = PointerService.instance?.mirrorSession
+        if (session == null) {
+            finish()
+            return
+        }
+        capture = session
+        // Never mirror onto the primary display: that would capture itself.
+        val ownDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
+        if (ownDisplayId == Display.DEFAULT_DISPLAY) {
+            session.close()
+            finish()
+            return
+        }
+        session.onClosed = { finish() }
+        // Android Back always exits, including while editing button positions (also under predictive back).
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+            finish()
+        }
+        // Shut down safely if the secondary display disappears.
+        val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {
+                if (displayId == ownDisplayId) {
+                    capture?.close()
+                    finish()
+                }
+            }
+        }
+        displayManager.registerDisplayListener(listener, null)
+        displayListener = listener
 
         // Resolve primary display metrics for touch mapping.
         val dm = getSystemService(DISPLAY_SERVICE) as DisplayManager
@@ -60,12 +90,10 @@ class MirrorActivity : Activity() {
         val root = FrameLayout(this).apply {
             setBackgroundColor(UiConstants.Colors.BLACK)
         }
-        val uiPrefs = getSharedPreferences(MirrorConstants.Prefs.UI, MODE_PRIVATE)
-        mirrorRenderClick = uiPrefs.getBoolean(MirrorConstants.Prefs.RENDER_CLICK, true)
-        mirrorDragEnabled = getSharedPreferences(MirrorConstants.Prefs.MIRROR_POSITIONS,
-            MODE_PRIVATE
-        )
-            .getBoolean(MirrorConstants.Prefs.DRAG_ENABLED, false)
+        val uiPrefs = getSharedPreferences(Stores.UI, MODE_PRIVATE)
+        mirrorRenderClick = uiPrefs[Flag.MIRROR_RENDER_CLICK]
+        mirrorDragEnabled = uiPrefs[Flag.MIRROR_SHOW_DRAG] &&
+            getSharedPreferences(Stores.MIRROR, MODE_PRIVATE).getBoolean(MirrorConstants.Prefs.DRAG_ENABLED, false)
         // Cast container draws a border around the mirrored content.
         val castContainer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -86,31 +114,24 @@ class MirrorActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setOnTouchListener { _, event ->
-                if (primaryW <= 0 || primaryH <= 0) return@setOnTouchListener false
+                if (!session.ready || primaryW <= 0 || primaryH <= 0) return@setOnTouchListener false
                 // Convert screen touch to mirrored content coordinates.
                 val castRect = getCastRect(castContainer)
-                val w = castRect.width().coerceAtLeast(1f)
-                val h = castRect.height().coerceAtLeast(1f)
-                val localX = event.rawX - castRect.left
-                val localY = event.rawY - castRect.top
-                val outsideX = localX < 0f || localX > w
-                val outsideY = localY < 0f || localY > h
-                val rawX = (localX / w) * primaryW.toFloat()
-                val rawY = (localY / h) * primaryH.toFloat()
-                var x = rawX.coerceIn(0f, (primaryW - 1).coerceAtLeast(0).toFloat())
-                var y = rawY.coerceIn(0f, (primaryH - 1).coerceAtLeast(0).toFloat())
+                val mapped = MirrorTouchMapper.map(
+                    event.rawX, event.rawY,
+                    MirrorCastRect(castRect.left, castRect.top, castRect.width(), castRect.height()),
+                    primaryW, primaryH
+                )
+                var x = mapped.x
+                var y = mapped.y
                 val slop = ViewConfiguration.get(this@MirrorActivity).scaledTouchSlop.toFloat()
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
-                        // Lock to edge when touch starts outside the cast area.
-                        lockEdgeX = outsideX
-                        lockEdgeY = outsideY
-                        if (lockEdgeX) {
-                            lockedX = if (localX < 0f) 0f else (primaryW - 1).coerceAtLeast(0).toFloat()
-                        }
-                        if (lockEdgeY) {
-                            lockedY = if (localY < 0f) 0f else (primaryH - 1).coerceAtLeast(0).toFloat()
-                        }
+                        // Lock to edge when touch starts outside the cast area (mapped x/y are already clamped).
+                        lockEdgeX = mapped.outsideX
+                        lockEdgeY = mapped.outsideY
+                        if (lockEdgeX) lockedX = x
+                        if (lockEdgeY) lockedY = y
                         if (lockEdgeX) x = lockedX
                         if (lockEdgeY) y = lockedY
                         mirrorDownX = x
@@ -181,73 +202,23 @@ class MirrorActivity : Activity() {
         setContentView(root)
 
         // Resolve which mirror controls should be visible.
-        val showMirrorToggle = uiPrefs.getBoolean("mirror_show_toggle", true)
-        val showBack = uiPrefs.getBoolean("mirror_show_back", true)
-        val showHome = uiPrefs.getBoolean("mirror_show_home", true)
-        val showRecents = uiPrefs.getBoolean("mirror_show_recents", true)
-        val showDrag = uiPrefs.getBoolean("mirror_show_drag", true)
-
-        if (showMirrorToggle) {
-            val mirrorToggle = createMirrorButton(
-                root,
-                MirrorConstants.Keys.MIRROR_TOGGLE,
-                R.drawable.ic_mirror,
-                MirrorConstants.ButtonIndex.TOGGLE
-            ) {
-                finish()
+        // EXIT is added last so it stays topmost even when restored positions overlap.
+        for (item in MirrorControl.entries.sortedBy { it == MirrorControl.EXIT }) {
+            // Exit is always available, regardless of its visibility setting.
+            if (item != MirrorControl.EXIT && !uiPrefs[item.setting]) continue
+            val button = createMirrorButton(root, item.positionKey, item.control.icon, item.slot) {
+                val service = PointerAccessibilityService.instance
+                when (item) {
+                    MirrorControl.EXIT -> finish()
+                    MirrorControl.BACK -> service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    MirrorControl.HOME -> service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                    MirrorControl.RECENTS -> service?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+                    MirrorControl.DRAG -> toggleMirrorDrag()
+                }
             }
-            root.addView(mirrorToggle)
-        }
-        if (showBack) {
-            val backButton = createMirrorButton(
-                root,
-                MirrorConstants.Keys.MIRROR_BACK,
-                R.drawable.ic_back,
-                MirrorConstants.ButtonIndex.BACK
-            ) {
-                PointerAccessibilityService.instance?.performGlobalAction(
-                    AccessibilityService.GLOBAL_ACTION_BACK
-                )
-            }
-            root.addView(backButton)
-        }
-        if (showHome) {
-            val homeButton = createMirrorButton(
-                root,
-                MirrorConstants.Keys.MIRROR_HOME,
-                R.drawable.ic_home,
-                MirrorConstants.ButtonIndex.HOME
-            ) {
-                PointerAccessibilityService.instance?.performGlobalAction(
-                    AccessibilityService.GLOBAL_ACTION_HOME
-                )
-            }
-            root.addView(homeButton)
-        }
-        if (showRecents) {
-            val recentsButton = createMirrorButton(
-                root,
-                MirrorConstants.Keys.MIRROR_RECENTS,
-                R.drawable.ic_menu,
-                MirrorConstants.ButtonIndex.RECENTS
-            ) {
-                PointerAccessibilityService.instance?.performGlobalAction(
-                    AccessibilityService.GLOBAL_ACTION_RECENTS
-                )
-            }
-            root.addView(recentsButton)
-        }
-        if (showDrag) {
-            val dragButton = createMirrorButton(
-                root,
-                MirrorConstants.Keys.MIRROR_DRAG,
-                R.drawable.ic_drag,
-                MirrorConstants.ButtonIndex.DRAG
-            ) {
-                toggleMirrorDrag()
-            }
-            mirrorDragButton = dragButton
-            root.addView(dragButton)
+            mirrorButtons[item] = button
+            button.contentDescription = item.control.label
+            root.addView(button)
         }
         updateMirrorDragAppearance()
 
@@ -255,7 +226,7 @@ class MirrorActivity : Activity() {
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             // surfaceCreated.
             override fun surfaceCreated(holder: SurfaceHolder) {
-                PointerService.instance?.attachMirrorSurface(holder.surface)
+                session.attach(holder.surface)
             }
             // surfaceChanged.
             override fun surfaceChanged(
@@ -266,7 +237,7 @@ class MirrorActivity : Activity() {
             ) {}
             // surfaceDestroyed.
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                PointerService.instance?.detachMirrorSurface()
+                session.detach(holder.surface)
             }
         })
 
@@ -281,27 +252,23 @@ class MirrorActivity : Activity() {
         }
     }
 
-    // onBackPressed.
     @SuppressLint("GestureBackNavigation")
-    override fun onBackPressed() {}
+    @Deprecated("Back exits mirror mode")
+    override fun onBackPressed() {
+        finish()
+    }
 
-    // onDestroy.
     override fun onDestroy() {
-        super.onDestroy()
+        displayListener?.let { (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(it) }
+        displayListener = null
         PointerAccessibilityService.instance?.touchHoldCancel()
-        PointerService.instance?.detachMirrorSurface()
-        stopMirrorService()
-    }
-
-    // stopMirrorService.
-    private fun stopMirrorService() {
-        val intent = Intent(this, PointerService::class.java).apply {
-            action = MirrorConstants.Actions.STOP_MIRROR
+        capture?.let {
+            it.onClosed = null
+            if (!isChangingConfigurations) it.close()
         }
-        startForegroundService(intent)
+        super.onDestroy()
     }
 
-    // maybeUpdateLayout.
     private fun maybeUpdateLayout(root: FrameLayout, castContainer: FrameLayout) {
         val w = root.width
         val h = root.height
@@ -316,7 +283,6 @@ class MirrorActivity : Activity() {
         }
     }
 
-    // createMirrorButton.
     private fun createMirrorButton(
         root: FrameLayout,
         key: String,
@@ -325,45 +291,50 @@ class MirrorActivity : Activity() {
         action: () -> Unit
     ): ImageButton {
         val sizePx = getButtonSizePx()
-        val uiPrefs = getSharedPreferences(MirrorConstants.Prefs.UI, MODE_PRIVATE)
-        val button = ImageButton(this).apply {
-            tag = key
+        val uiPrefs = getSharedPreferences(Stores.UI, MODE_PRIVATE)
+        val button = createCircularButton(
+            this, icon, sizePx,
+            UiConstants.Colors.BUTTON_BG, UiConstants.Colors.WHITE, ImageView.ScaleType.CENTER,
+            { uiPrefs[Flag.HAPTIC_MIRROR_BUTTONS] }, action
+        ).apply {
             layoutParams = FrameLayout.LayoutParams(sizePx, sizePx).apply {
                 gravity = Gravity.TOP or Gravity.START
             }
-            background = GradientDrawable().apply {
-                cornerRadius = sizePx / 2f
-                setColor(UiConstants.Colors.BUTTON_BG)
-            }
-            setImageResource(icon)
-            setColorFilter(UiConstants.Colors.WHITE)
-            scaleType = ImageView.ScaleType.CENTER
-            setOnClickListener {
-                if (uiPrefs.getBoolean(MirrorConstants.Prefs.HAPTIC_BUTTONS, true)) {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                }
-                action()
-            }
         }
         applyMirrorButtonPosition(root, button, key, index)
-        button.setOnTouchListener(
-            MirrorButtonDragTouchListener(
-                key,
-                button,
-                allowTapWhenDragEnabled = key == MirrorConstants.Keys.MIRROR_DRAG
+        val lp = button.layoutParams as FrameLayout.LayoutParams
+        button.setOnTouchListener(OverlayDrag(
+            enabled = { mirrorDragEnabled },
+            // Exit and the drag toggle stay tappable while editing; a real drag still moves them.
+            tapWhileEditing = key == MirrorControl.DRAG.positionKey || key == MirrorControl.EXIT.positionKey,
+            current = { Box(lp.leftMargin, lp.topMargin, button.width, button.height) },
+            preview = {
+                lp.leftMargin = it.x
+                lp.topMargin = it.y
+                button.layoutParams = lp
+            },
+            commit = { position ->
+                getSharedPreferences(Stores.MIRROR, MODE_PRIVATE).edit {
+                    putInt("${key}_x", position.x)
+                    putInt("${key}_y", position.y)
+                }
+            }
+        ) { start, dx, dy ->
+            start.copy(
+                x = (start.x + dx).coerceIn(0, (root.width - start.width).coerceAtLeast(0)),
+                y = (start.y + dy).coerceIn(0, (root.height - start.height).coerceAtLeast(0))
             )
-        )
+        })
         return button
     }
 
-    // applyMirrorButtonPosition.
     private fun applyMirrorButtonPosition(
         root: FrameLayout,
         button: ImageButton,
         key: String,
         index: Int
     ) {
-        val prefs = getSharedPreferences(MirrorConstants.Prefs.MIRROR_POSITIONS, MODE_PRIVATE)
+        val prefs = getSharedPreferences(Stores.MIRROR, MODE_PRIVATE)
         val sizePx = getButtonSizePx()
         val gapPx = dp(MirrorConstants.Layout.BUTTON_GAP_DP)
         val margin = dp(MirrorConstants.Layout.BUTTON_MARGIN_DP)
@@ -372,43 +343,28 @@ class MirrorActivity : Activity() {
         val x = prefs.getInt("${key}_x", defaultX)
         val y = prefs.getInt("${key}_y", defaultY)
         val lp = button.layoutParams as FrameLayout.LayoutParams
-        lp.leftMargin = x
-        lp.topMargin = y
+        lp.leftMargin = x.coerceIn(0, (root.width - sizePx).coerceAtLeast(0))
+        lp.topMargin = y.coerceIn(0, (root.height - sizePx).coerceAtLeast(0))
         button.layoutParams = lp
     }
 
-    // updateMirrorButtonDefaults.
     private fun updateMirrorButtonDefaults(root: FrameLayout) {
-        for (i in 0 until root.childCount) {
-            val view = root.getChildAt(i)
-            val key = view.tag as? String ?: continue
-            if (view is ImageButton) {
-                val index = when (key) {
-                    MirrorConstants.Keys.MIRROR_TOGGLE -> MirrorConstants.ButtonIndex.TOGGLE
-                    MirrorConstants.Keys.MIRROR_BACK -> MirrorConstants.ButtonIndex.BACK
-                    MirrorConstants.Keys.MIRROR_HOME -> MirrorConstants.ButtonIndex.HOME
-                    MirrorConstants.Keys.MIRROR_RECENTS -> MirrorConstants.ButtonIndex.RECENTS
-                    MirrorConstants.Keys.MIRROR_DRAG -> MirrorConstants.ButtonIndex.DRAG
-                    else -> MirrorConstants.ButtonIndex.TOGGLE
-                }
-                applyMirrorButtonPosition(root, view, key, index)
-            }
+        for ((item, button) in mirrorButtons) {
+            applyMirrorButtonPosition(root, button, item.positionKey, item.slot)
         }
     }
 
-    // toggleMirrorDrag.
     private fun toggleMirrorDrag() {
         mirrorDragEnabled = !mirrorDragEnabled
-        getSharedPreferences(MirrorConstants.Prefs.MIRROR_POSITIONS, MODE_PRIVATE)
+        getSharedPreferences(Stores.MIRROR, MODE_PRIVATE)
             .edit {
                 putBoolean(MirrorConstants.Prefs.DRAG_ENABLED, mirrorDragEnabled)
             }
         updateMirrorDragAppearance()
     }
 
-    // updateMirrorDragAppearance.
     private fun updateMirrorDragAppearance() {
-        val button = mirrorDragButton ?: return
+        val button = mirrorButtons[MirrorControl.DRAG] ?: return
         val bg = button.background as? GradientDrawable ?: return
         if (mirrorDragEnabled) {
             bg.setColor(UiConstants.Colors.BUTTON_BG_ACTIVE)
@@ -417,80 +373,6 @@ class MirrorActivity : Activity() {
         }
     }
 
-    private inner class MirrorButtonDragTouchListener(
-        private val key: String,
-        private val view: ImageButton,
-        private val allowTapWhenDragEnabled: Boolean
-    ) : View.OnTouchListener {
-        private var lastX = 0f
-        private var lastY = 0f
-        private var moved = false
-        private var touchSlop = 0
-
-        // onTouch.
-        override fun onTouch(v: View, e: MotionEvent): Boolean {
-            val lp = view.layoutParams as FrameLayout.LayoutParams
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    lastX = e.rawX
-                    lastY = e.rawY
-                    moved = false
-                    if (touchSlop == 0) {
-                        touchSlop = ViewConfiguration.get(v.context).scaledTouchSlop
-                    }
-                    if (!mirrorDragEnabled) {
-                        return allowTapWhenDragEnabled
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!mirrorDragEnabled) return allowTapWhenDragEnabled
-                    val dx = e.rawX - lastX
-                    val dy = e.rawY - lastY
-                    lastX = e.rawX
-                    lastY = e.rawY
-                    if (!moved &&
-                        (abs(dx) >= touchSlop || abs(dy) >= touchSlop)) {
-                        moved = true
-                    }
-                    if (moved) {
-                        val maxX = (lastRootW - view.width).coerceAtLeast(0)
-                        val maxY = (lastRootH - view.height).coerceAtLeast(0)
-                        lp.leftMargin = (lp.leftMargin + dx).toInt().coerceIn(0, maxX)
-                        lp.topMargin = (lp.topMargin + dy).toInt().coerceIn(0, maxY)
-                        view.layoutParams = lp
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!mirrorDragEnabled) {
-                        if (allowTapWhenDragEnabled) {
-                            v.performClick()
-                            return true
-                        }
-                        return false
-                    }
-                    if (!moved && allowTapWhenDragEnabled) {
-                        v.performClick()
-                        return true
-                    }
-                    if (moved) {
-                        val prefs = getSharedPreferences(MirrorConstants.Prefs.MIRROR_POSITIONS,
-                            MODE_PRIVATE
-                        )
-                        prefs.edit {
-                            putInt("${key}_x", lp.leftMargin)
-                                .putInt("${key}_y", lp.topMargin)
-                        }
-                    }
-                    return true
-                }
-            }
-            return false
-        }
-    }
-
-    // updateCastLayout.
     private fun updateCastLayout(root: FrameLayout, castContainer: FrameLayout) {
         val rootW = root.width
         val rootH = root.height
@@ -509,7 +391,6 @@ class MirrorActivity : Activity() {
         }
     }
 
-    // updateGestureExclusion.
     private fun updateGestureExclusion(root: FrameLayout) {
         val excludeWidth = dp(MirrorConstants.Layout.GESTURE_EXCLUSION_WIDTH_DP)
         val rect = Rect(
@@ -521,7 +402,6 @@ class MirrorActivity : Activity() {
         root.systemGestureExclusionRects = listOf(rect)
     }
 
-    // getCastRect.
     private fun getCastRect(castContainer: FrameLayout): RectF {
         val location = IntArray(2)
         castContainer.getLocationOnScreen(location)
@@ -535,30 +415,15 @@ class MirrorActivity : Activity() {
         )
     }
 
-    // getPrimaryRealSize.
     private fun getPrimaryRealSize(primary: Display?): Pair<Int, Int> {
-        if (primary != null) {
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            primary.getRealMetrics(metrics)
-            return metrics.widthPixels to metrics.heightPixels
-        }
-        val fallback = resources.displayMetrics
-        return fallback.widthPixels to fallback.heightPixels
+        return primary.realSizePx(resources.displayMetrics)
     }
 
-    // dp.
-    private fun dp(v: Int): Int {
-        return (v * resources.displayMetrics.density).toInt()
-    }
+    private fun dp(v: Int): Int = resources.displayMetrics.dpToPx(v)
 
-    // getButtonSizePx.
     private fun getButtonSizePx(): Int {
-        val prefs = getSharedPreferences(MirrorConstants.Prefs.UI, MODE_PRIVATE)
-        val minPx = dp(UiConstants.Sizes.BUTTON_MIN)
-        val maxPx = dp(UiConstants.Sizes.BUTTON_MAX)
-        val defaultPx = dp(UiConstants.Sizes.BUTTON_DEFAULT)
-        return prefs.getInt(MirrorConstants.Prefs.BUTTON_SIZE, defaultPx).coerceIn(minPx, maxPx)
+        val prefs = getSharedPreferences(Stores.UI, MODE_PRIVATE)
+        return prefs.buttonSize(resources.displayMetrics)
     }
 }
 

@@ -14,6 +14,11 @@ internal class CursorDotView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : View(ctx, attrs, defStyleAttr) {
+    enum class CursorShape {
+        CIRCLE,
+        POINTER
+    }
+
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = UiConstants.Colors.CURSOR_DOT
         style = Paint.Style.FILL
@@ -31,10 +36,14 @@ internal class CursorDotView @JvmOverloads constructor(
     private var dirY = 0
     private var dotRadius = 0f
     private var edgeWidthPx = 0f
+    private var cursorShape = CursorShape.POINTER
     private val leftPath = Path()
     private val rightPath = Path()
     private val upPath = Path()
     private val downPath = Path()
+    private val pointerPath = Path()
+    private var pointerTipX = 0f
+    private var pointerTipY = 0f
 
     // Constructor for programmatic sizing.
     constructor(ctx: Context, sizePx: Int) : this(ctx) {
@@ -56,11 +65,39 @@ internal class CursorDotView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setEdge(widthPx: Float, color: Int) {
-        if (edgeWidthPx == widthPx && edgePaint.color == color) return
+    fun setEdge(widthPx: Float, color: Int, alphaPct: Int) {
+        val alpha = ((alphaPct.coerceIn(0, 100) / 100f) * 255f).toInt().coerceIn(0, 255)
+        if (edgeWidthPx == widthPx && edgePaint.color == color && edgePaint.alpha == alpha) return
         edgeWidthPx = widthPx
         edgePaint.color = color
         edgePaint.strokeWidth = widthPx
+        edgePaint.alpha = alpha
+        rebuildGeometry(width, height)
+        invalidate()
+    }
+
+    fun setShape(shape: CursorShape) {
+        if (cursorShape == shape) return
+        cursorShape = shape
+        invalidate()
+    }
+
+    fun getHotspotX(): Float {
+        return if (cursorShape == CursorShape.POINTER) pointerTipX else width / 2f
+    }
+
+    fun getHotspotY(): Float {
+        return if (cursorShape == CursorShape.POINTER) pointerTipY else height / 2f
+    }
+
+    fun getShape(): CursorShape = cursorShape
+
+    fun getEdgeWidthPx(): Float = edgeWidthPx
+
+    fun copyAppearanceFrom(other: CursorDotView) {
+        setColors(other.dotPaint.color, other.indicatorPaint.color)
+        setEdge(other.edgeWidthPx, other.edgePaint.color, ((other.edgePaint.alpha / 255f) * 100f).toInt())
+        setShape(other.getShape())
         invalidate()
     }
 
@@ -70,28 +107,38 @@ internal class CursorDotView @JvmOverloads constructor(
         val cx = width / 2f
         val cy = height / 2f
 
-        canvas.drawCircle(cx, cy, dotRadius, dotPaint)
-        if (edgeWidthPx > 0f) {
-            val r = (dotRadius - edgeWidthPx / 2f).coerceAtLeast(0f)
-            canvas.drawCircle(cx, cy, r, edgePaint)
-        }
-
-        if (dirX < 0) {
-            canvas.drawPath(leftPath, indicatorPaint)
-        } else if (dirX > 0) {
-            canvas.drawPath(rightPath, indicatorPaint)
-        }
-
-        if (dirY < 0) {
-            canvas.drawPath(upPath, indicatorPaint)
-        } else if (dirY > 0) {
-            canvas.drawPath(downPath, indicatorPaint)
+        if (cursorShape == CursorShape.POINTER) {
+            canvas.drawPath(pointerPath, dotPaint)
+            if (edgeWidthPx > 0f) {
+                canvas.drawPath(pointerPath, edgePaint)
+            }
+        } else {
+            canvas.drawCircle(cx, cy, dotRadius, dotPaint)
+            if (edgeWidthPx > 0f) {
+                val r = (dotRadius - edgeWidthPx / 2f).coerceAtLeast(0f)
+                canvas.drawCircle(cx, cy, r, edgePaint)
+            }
+            if (dirX < 0) {
+                canvas.drawPath(leftPath, indicatorPaint)
+            } else if (dirX > 0) {
+                canvas.drawPath(rightPath, indicatorPaint)
+            }
+            if (dirY < 0) {
+                canvas.drawPath(upPath, indicatorPaint)
+            } else if (dirY > 0) {
+                canvas.drawPath(downPath, indicatorPaint)
+            }
         }
     }
 
     // Recomputes geometry for dot and indicator triangles when the view size changes.
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        rebuildGeometry(w, h)
+    }
+
+    private fun rebuildGeometry(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
         val size = min(w, h).toFloat()
         val cx = w / 2f
         val cy = h / 2f
@@ -123,5 +170,21 @@ internal class CursorDotView @JvmOverloads constructor(
         downPath.lineTo(cx - triSize / 2f, cy + offset - triSize)
         downPath.lineTo(cx + triSize / 2f, cy + offset - triSize)
         downPath.close()
+
+        val inset = (size * 0.08f) + (edgeWidthPx / 2f)
+        val body = (size - inset * 2f).coerceAtLeast(1f)
+        val tx = inset
+        val ty = inset
+        pointerTipX = tx
+        pointerTipY = ty
+        pointerPath.reset()
+        pointerPath.moveTo(tx, ty)
+        pointerPath.lineTo(tx + body * 0.66f, ty + body * 0.48f)
+        pointerPath.lineTo(tx + body * 0.50f, ty + body * 0.56f)
+        pointerPath.lineTo(tx + body * 0.82f, ty + body * 0.96f)
+        pointerPath.lineTo(tx + body * 0.66f, ty + body)
+        pointerPath.lineTo(tx + body * 0.40f, ty + body * 0.66f)
+        pointerPath.lineTo(tx + body * 0.20f, ty + body * 0.88f)
+        pointerPath.close()
     }
 }

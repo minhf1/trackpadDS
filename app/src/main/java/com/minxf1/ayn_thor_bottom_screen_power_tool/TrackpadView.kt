@@ -6,14 +6,9 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
-import com.minxf1.ayn_thor_bottom_screen_power_tool.UiConstants.Sliders.SCROLL_SENSITIVITY_DEFAULT
-import com.minxf1.ayn_thor_bottom_screen_power_tool.UiConstants.Sliders.SCROLL_SENSITIVITY_MAX
-import com.minxf1.ayn_thor_bottom_screen_power_tool.UiConstants.Sliders.SCROLL_SENSITIVITY_MIN
-import kotlin.math.abs
 
 class TrackpadView(ctx: Context) : View(ctx) {
-    private val logTag = "TrackpadView"
-    private val uiPrefs = ctx.getSharedPreferences("ui_config", Context.MODE_PRIVATE)
+    private val uiPrefs = ctx.getSharedPreferences(Stores.UI, Context.MODE_PRIVATE)
     private var primaryLastX = 0f
     private var primaryLastY = 0f
     private var secondaryLastX = 0f
@@ -24,17 +19,14 @@ class TrackpadView(ctx: Context) : View(ctx) {
     private var activePointerCount = 0
     private var primaryPointerId: Int? = null
     private var secondaryPointerId: Int? = null
-    private var secondaryDownTime = 0L
-    private var secondaryDownX = 0f
-    private var secondaryDownY = 0f
     private var isSecondaryHoldActive = false
-    private var holdX = 0f
-    private var holdY = 0f
     private var scrollReturnX = 0f
     private var scrollReturnY = 0f
     private var hasScrollReturn = false
     private var isPrimaryHoldActive = false
     private var touchInputEnabled = true
+    // True once a second finger joined this touch; the final lift must never count as a tap.
+    private var multiTouchSeen = false
 
     private fun getPrimaryDisplayRotation(): Int {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -45,17 +37,6 @@ class TrackpadView(ctx: Context) : View(ctx) {
             Surface.ROTATION_180,
             Surface.ROTATION_270 -> rotation
             else -> Surface.ROTATION_0
-        }
-    }
-
-    private fun readFloatPreferenceCompat(key: String, defaultValue: Float): Float {
-        return when (val raw = uiPrefs.all[key]) {
-            is Float -> raw
-            is Int -> raw.toFloat()
-            is Long -> raw.toFloat()
-            is Double -> raw.toFloat()
-            is String -> raw.toFloatOrNull() ?: defaultValue
-            else -> defaultValue
         }
     }
 
@@ -72,7 +53,7 @@ class TrackpadView(ctx: Context) : View(ctx) {
             val s = PointerBus.get()
             if (commitUp) {
                 PointerAccessibilityService.instance?.touchHoldUp(s.x, s.y)
-                val keepDraggedCursorPosition = uiPrefs.getBoolean("no_return_cursor_after_drag", false)
+                val keepDraggedCursorPosition = uiPrefs[Flag.NO_RETURN_CURSOR_AFTER_DRAG]
                 if (hasScrollReturn && !keepDraggedCursorPosition) {
                     PointerBus.set(scrollReturnX, scrollReturnY)
                 }
@@ -94,17 +75,16 @@ class TrackpadView(ctx: Context) : View(ctx) {
         startX: Float,
         startY: Float
     ): Boolean {
-        val tapTimeoutMs = uiPrefs.getInt(
-            "trackpad_click_timeout_ms",
-            UiConstants.Sliders.TRACKPAD_CLICK_TIMEOUT_DEFAULT_MS
+        val tapTimeoutMs = uiPrefs[IntSetting.TRACKPAD_CLICK_TIMEOUT_MS]
+        val tapDistancePx = uiPrefs[IntSetting.TRACKPAD_CLICK_DISTANCE_PX]
+        return GestureGeometry.isTap(
+            upTime - startTime,
+            upX - startX,
+            upY - startY,
+            tapTimeoutMs,
+            tapDistancePx,
+            multiTouchSeen
         )
-        val tapDistancePx = uiPrefs.getInt(
-            "trackpad_click_distance_px",
-            UiConstants.Sliders.TRACKPAD_CLICK_DISTANCE_DEFAULT_PX
-        ).toFloat()
-        val dt = upTime - startTime
-        val dist = abs(upX - startX) + abs(upY - startY)
-        return dt < tapTimeoutMs && dist < tapDistancePx
     }
 
     private fun resetState() {
@@ -122,18 +102,14 @@ class TrackpadView(ctx: Context) : View(ctx) {
         downX = 0f
         downY = 0f
         primaryPointerId = null
-        secondaryDownTime = 0L
-        secondaryDownX = 0f
-        secondaryDownY = 0f
-        holdX = 0f
-        holdY = 0f
         scrollReturnX = 0f
         scrollReturnY = 0f
+        multiTouchSeen = false
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!touchInputEnabled) return false
-        val alwaysSwipeEnabled = uiPrefs.getBoolean("always_swipe_enabled", false)
+        val alwaysSwipeEnabled = uiPrefs[Flag.ALWAYS_SWIPE_ENABLED]
         activePointerCount = when (e.actionMasked) {
             MotionEvent.ACTION_POINTER_UP -> (e.pointerCount - 1).coerceAtLeast(0)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> 0
@@ -143,11 +119,13 @@ class TrackpadView(ctx: Context) : View(ctx) {
         if (activePointerCount !in 0..2) {
             // We only support 1-2 fingers; reset to avoid stuck pointer ids.
             resetState()
+            multiTouchSeen = true
             return true
         }
 
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                multiTouchSeen = false
                 primaryLastX = e.x
                 primaryLastY = e.y
                 downTime = e.eventTime
@@ -164,18 +142,14 @@ class TrackpadView(ctx: Context) : View(ctx) {
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
+                multiTouchSeen = true
                 if (activePointerCount == 2 && secondaryPointerId == null) {
                     val pointerId = e.getPointerId(e.actionIndex)
                     secondaryPointerId = pointerId
-                    secondaryDownTime = e.eventTime
-                    secondaryDownX = e.getX(e.actionIndex)
-                    secondaryDownY = e.getY(e.actionIndex)
-                    secondaryLastX = secondaryDownX
-                    secondaryLastY = secondaryDownY
+                    secondaryLastX = e.getX(e.actionIndex)
+                    secondaryLastY = e.getY(e.actionIndex)
                     if (!alwaysSwipeEnabled) {
                         val s = PointerBus.get()
-                        holdX = s.x
-                        holdY = s.y
                         scrollReturnX = s.x
                         scrollReturnY = s.y
                         hasScrollReturn = true
@@ -194,8 +168,7 @@ class TrackpadView(ctx: Context) : View(ctx) {
                     primaryLastX = e.getX(0)
                     primaryLastY = e.getY(0)
                 }
-                val cursorSensitivity = readFloatPreferenceCompat("cursor_sensitivity", 4.5f)
-                    .coerceIn(0.5f, 6f)
+                val cursorSensitivity = uiPrefs[FloatSetting.CURSOR_SENSITIVITY]
                 var dxRawTotal = 0f
                 var dyRawTotal = 0f
 
@@ -253,8 +226,6 @@ class TrackpadView(ctx: Context) : View(ctx) {
                     val s = PointerBus.get()
                     PointerAccessibilityService.instance?.touchHoldMove(s.x, s.y)
                 } else if (secondaryId != null) {
-                    holdX += dx
-                    holdY += dy
                     val s = PointerBus.get()
                     PointerAccessibilityService.instance?.touchHoldMove(s.x, s.y)
                 }
@@ -272,7 +243,7 @@ class TrackpadView(ctx: Context) : View(ctx) {
                     isPrimaryHoldActive = false
                 } else if (isTapClick(e.eventTime, e.x, e.y, downTime, downX, downY)) {
                     val s = PointerBus.get()
-                    if (uiPrefs.getBoolean("haptic_trackpad_press", true)) {
+                    if (uiPrefs[Flag.HAPTIC_TRACKPAD_PRESS]) {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     }
                     PointerAccessibilityService.instance?.clickAt(s.x, s.y)

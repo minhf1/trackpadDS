@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only: CI never writes to the repository, issues, packages or releases.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Cache reads only; this workflow never publishes anything.
+          cache-read-only: true
+
+      # Installs the SDK command-line tools and the platform/build-tools the build needs.
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Check tooling scripts and bundled seed parse
+        run: |
+          python3 -I -m py_compile tools/device_tests.py
+          python3 -I -c "import json; json.load(open('app/src/main/assets/default_config.json', encoding='utf-8'))"
+
+      # Host tests include the default_config.json seed validation and the settings,
+      # overlay policy and gesture-geometry suites.
+      - name: Host unit tests
+        run: sh ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Lint
+        run: sh ./gradlew --no-daemon --stacktrace :app:lintDebug
+
+      - name: Assemble debug and release
+        run: sh ./gradlew --no-daemon --stacktrace :app:assembleDebug :app:assembleRelease
+
+      # Same isolated flavour used by tools/device_tests.py (separate build dir and application ID).
+      # CI only assembles it; instrumentation needs a Thor-profile emulator or device.
+      - name: Assemble isolated test APKs
+        run: sh ./gradlew --no-daemon --stacktrace -PisolatedTests=true :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Verify isolated APK identities
+        run: |
+          python3 -I - <<'PY'
+          import json, pathlib
+          base = pathlib.Path("app/build/automation/outputs/apk")
+          for folder, package in (("debug", "com.example.ayn_thor_bottom_screen_power_tool.automation"),
+                                  ("androidTest/debug", "com.example.ayn_thor_bottom_screen_power_tool.automation.test")):
+              meta = json.loads((base / folder / "output-metadata.json").read_text(encoding="utf-8"))
+              assert meta["applicationId"] == package, (folder, meta["applicationId"])
+              assert len(meta["elements"]) == 1, folder
+              assert (base / folder / meta["elements"][0]["outputFile"]).is_file(), folder
+          PY
+
+      - name: Upload reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            app/build/reports/**
+            app/build/test-results/**
+            app/build/automation/reports/**
