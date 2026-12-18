@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="com.minxf1.ayn_thor_bottom_screen_power_tool.TouchReceiverActivity"
+            android:exported="true"
+            android:process=":touchReceiver"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    </application>
+</manifest>
