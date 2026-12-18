@@ -33,7 +33,8 @@ Discord support server: https://discord.gg/MzwXzC4K6s
   - Floating navigation buttons: Back, Recent Apps, Home.
   - Show/hide layout button.
   - Screen mirror mode toggle button.
-- To make an element press-through, hold the show/hide button briefly.
+- You can place a floating button over a trackpad. The button takes priority where they overlap. Swipe on the exposed part of the pad to move the cursor.
+- Hold the eye button to let touches reach the app underneath. Overlapping controls may look lighter while this is on. Hold the eye again to restore interaction.
 
 ### Screen mirror mode
 

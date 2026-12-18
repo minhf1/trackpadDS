@@ -25,6 +25,8 @@ Use `--serial SERIAL` to select among matching targets from `adb devices`. Each 
 
 Both profiles exercise layout, stop/restart, click-through, cursor movement, blackout recovery and backup validation. The physical profile adds display routing. Its default run does not enable accessibility or request capture.
 
+Run `python tools/device_tests.py emulator --cross-app-only` to isolate overlap and touch routing. The emulator taps a receiver running under a separate app UID, then checks the same locations with the overlays removed. The suite also checks that an interactive button on a pad wins the tap and that removing the button exposes the pad again. These tests run in the full emulator profile too.
+
 ### One recording approval on the Thor
 
 Use `device --mirror` for all ordinary physical checks plus mirror coverage. End any active recording and keep private content off the display. The runner temporarily adds the isolated gesture service and restores the previous accessibility settings during cleanup. Keep USB connected until it finishes.

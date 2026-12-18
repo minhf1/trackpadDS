@@ -175,11 +175,14 @@ def preserve_accessibility(shell, user, register):
         register(f"Restore {key}", restore_setting, shell, user, key, previous)
 
 
-def instrument(shell, user, profile, mirror=False, endurance=0):
+def instrument(shell, user, profile, mirror=False, endurance=0, cross_app_only=False):
     test_class = "EmulatorTests" if profile == "emulator" else "PhysicalThorTests"
-    # These standalone classes only touch the isolated package's own preferences and cursor library.
-    # CursorOverlayTests does not extend OverlayTests, so no base test runs twice.
-    selection = ",".join([f"{SOURCE}.{test_class}", *(f"{SOURCE}.{name}" for name in SUPPORT_CLASSES)])
+    required_classes = (test_class, *SUPPORT_CLASSES)
+    if cross_app_only:
+        required_classes = ("CrossAppTouchTests",)
+    elif profile == "emulator":
+        required_classes += ("CrossAppTouchTests",)
+    selection = ",".join(f"{SOURCE}.{name}" for name in required_classes)
     options = []
     if mirror:
         selection += f",{SOURCE}.PhysicalThorMirrorTests#mirrorCancelRetryForwardAndExit"
@@ -209,7 +212,13 @@ def instrument(shell, user, profile, mirror=False, endurance=0):
             or any(code not in {"0", "1"} for code in codes)
             or not re.search(r"^INSTRUMENTATION_CODE: -1$", output, re.M)
             or re.search(r"^(?:INSTRUMENTATION_FAILED:|INSTRUMENTATION_RESULT: (?:shortMsg|longMsg)=)", output, re.M)):
-        raise RunError("Instrumentation did not complete successfully with every test passing")
+        messages = [
+            line.removeprefix("INSTRUMENTATION_STATUS: stack=").strip()
+            for line in output.splitlines()
+            if line.startswith("INSTRUMENTATION_STATUS: stack=")
+        ]
+        details = "\n" + "\n".join(messages) if messages else ""
+        raise RunError(f"Instrumentation did not complete successfully with every test passing{details}")
     # Every started test must have finished with status 0.
     passed = []
     for block, code in blocks:
@@ -225,12 +234,10 @@ def instrument(shell, user, profile, mirror=False, endurance=0):
     per_class = {}
     for name in passed:
         per_class[name.split("#")[0]] = per_class.get(name.split("#")[0], 0) + 1
-    if not per_class.get(test_class):
-        raise RunError(f"No {test_class} test passed")
-    for name in SUPPORT_CLASSES:
+    for name in required_classes:
         if not per_class.get(name):
             raise RunError(f"No {name} test passed")
-    unexpected = set(per_class) - {test_class, *SUPPORT_CLASSES, "PhysicalThorMirrorTests"}
+    unexpected = set(per_class) - {*required_classes, "PhysicalThorMirrorTests"}
     if unexpected:
         raise RunError(f"Unexpected test classes ran: {', '.join(sorted(unexpected))}")
     mirror_tests = [name for name in passed if name.startswith("PhysicalThorMirrorTests#")]
@@ -280,7 +287,7 @@ def execute(adb, args, log):
                 prepare_emulator(shell, user, register)
             if args.profile == "emulator" or args.mirror:
                 preserve_accessibility(shell, user, register)
-            result = instrument(shell, user, args.profile, args.mirror, args.endurance_seconds)
+            result = instrument(shell, user, args.profile, args.mirror, args.endurance_seconds, args.cross_app_only)
         except (RunError, OSError, ValueError, subprocess.SubprocessError) as error:
             errors.append(str(error))
     if errors:
@@ -293,11 +300,14 @@ def main():
     parser.add_argument("profile", choices=("emulator", "device"))
     parser.add_argument("--serial", help="Target serial from adb devices")
     parser.add_argument("--mirror", action="store_true", help="Include the Thor mirror test with manual capture consent")
+    parser.add_argument("--cross-app-only", action="store_true", help="Run only the cross-app touch instrumentation test")
     parser.add_argument(
         "--endurance-seconds", type=int, default=0, metavar="N",
         help="Keep refreshing and PixelCopy-checking the mirror for N extra seconds (emulator, or device --mirror)",
     )
     args = parser.parse_args()
+    if args.cross_app_only and (args.profile != "emulator" or args.endurance_seconds):
+        parser.error("--cross-app-only requires the emulator profile and cannot be combined with endurance")
     if args.mirror and args.profile != "device":
         parser.error("--mirror applies only to the device profile")
     if not 0 <= args.endurance_seconds <= 3600:

@@ -15,6 +15,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.inspector.WindowInspector
@@ -103,6 +104,372 @@ abstract class OverlayTests(private val profile: String) {
         await("both pads and Stop button") {
             PointerService.running.value && pads().size == 2 &&
                 pads().all { it.width > 0 } && hasStartLabel("Stop Overlay")
+        }
+    }
+
+    private fun configureAllOverlayControls() {
+        val editor = prefs.edit()
+        Control.entries.forEach { editor.putBoolean(it.setting.key, true) }
+        Pad.entries.forEach { editor.putBoolean(it.setting.key, true) }
+        check(editor.putBoolean(Flag.NAV_BUTTONS_ENABLED.key, true)
+            .putBoolean(Flag.DRAG_MODE_ENABLED.key, false)
+            .putBoolean(Flag.ALWAYS_SWIPE_ENABLED.key, false)
+            .putBoolean(Flag.HIDE_FLOATING_DISABLE_COMPONENT.key, false)
+            .putBoolean(Flag.LIGHT_OVERLAY_ENABLED.key, false)
+            .putInt(IntSetting.BUTTON_OPACITY.key, 100)
+            .putInt(IntSetting.TRACKPAD_OPACITY.key, 100)
+            .putInt(IntSetting.CURSOR_OPACITY.key, 100)
+            .commit())
+    }
+
+    private fun attachedOverlayState() = OverlayStateChecks(
+        views(lower.displayId).toList(), views(Display.DEFAULT_DISPLAY).toList()
+    )
+
+    @Test fun everyControlFollowsEyeVisibilityAndPassThroughIndependently() {
+        configureAllOverlayControls()
+        start()
+        ui {
+            val eye = button(Control.HIDE)
+            val eyeOnly = setOf(Control.HIDE)
+            attachedOverlayState().check("visible interactive")
+            assertTrue(eye.performLongClick())
+            attachedOverlayState().check("visible pass-through", interactive = false)
+            assertTrue(eye.performClick())
+            attachedOverlayState().check("hidden pass-through", false, false, eyeOnly)
+            assertTrue(eye.performLongClick())
+            attachedOverlayState().check("hidden interactive", false, true, eyeOnly)
+            assertTrue(eye.performClick())
+            attachedOverlayState().check("visible interactive restored")
+            prefs.edit().putBoolean(Flag.HIDE_FLOATING_DISABLE_COMPONENT.key, true).apply()
+            assertTrue(eye.performClick())
+            attachedOverlayState().check("auto-disable eye tap", false, false, eyeOnly)
+            assertTrue(eye.performLongClick())
+            attachedOverlayState().check("auto-disable hidden hold override", false, true, eyeOnly)
+            assertTrue(eye.performLongClick())
+            attachedOverlayState().check("auto-disable hidden hold restored", false, false, eyeOnly)
+            assertTrue(eye.performClick())
+            attachedOverlayState().check("auto-disable show restores touch")
+        }
+    }
+
+    @Test fun settingsRebuildPreservesCoverageForPadsHeadersAndControls() {
+        configureAllOverlayControls()
+        start()
+        val eye = ui { button(Control.HIDE) }
+        val rightClick = ui { button(Control.RIGHT_CLICK) }
+        ui { assertTrue(button(Control.NAVIGATION).performClick()) }
+        await("floating navigation removed") { views(lower.displayId).none { it.contentDescription == Control.STOP.label } }
+        ui {
+            attachedOverlayState().check("header navigation", navigation = false)
+            assertTrue(button(Control.DRAG).performClick())
+            attachedOverlayState().check("edit exposes handles and labels", navigation = false, editing = true)
+            assertTrue(eye.performLongClick())
+            attachedOverlayState().check("edit in pass-through", interactive = false, navigation = false, editing = true)
+            prefs.edit().putBoolean(Flag.SHOW_TRACKPAD_LEFT.key, false)
+                .putBoolean(Flag.SHOW_RIGHT_CLICK_BTN.key, false).apply()
+        }
+        await("right click detached") { !rightClick.isAttachedToWindow }
+        ui {
+            attachedOverlayState().check("settings removal during pass-through", interactive = false,
+                navigation = false, editing = true, disabledPads = setOf("L"), removed = setOf(Control.RIGHT_CLICK))
+            prefs.edit().putBoolean(Flag.SHOW_TRACKPAD_LEFT.key, true)
+                .putBoolean(Flag.SHOW_TRACKPAD_RIGHT.key, false).apply()
+            attachedOverlayState().check("other pad disabled during pass-through", interactive = false,
+                navigation = false, editing = true, disabledPads = setOf("R"), removed = setOf(Control.RIGHT_CLICK))
+            prefs.edit().putBoolean(Flag.SHOW_TRACKPAD_RIGHT.key, true)
+                .putBoolean(Flag.SHOW_RIGHT_CLICK_BTN.key, true).apply()
+        }
+        await("right click reattached") { views(lower.displayId).any { it.contentDescription == Control.RIGHT_CLICK.label } }
+        ui {
+            assertNotSame("Right click window recreated", rightClick, button(Control.RIGHT_CLICK))
+            attachedOverlayState().check("settings recreation during pass-through", interactive = false,
+                navigation = false, editing = true)
+            assertTrue(eye.performClick())
+            attachedOverlayState().check("fully hidden with edit and nav off", false, false, setOf(Control.HIDE),
+                navigation = false, editing = true)
+            prefs.edit().putBoolean(Flag.SHOW_HIDE_BTN.key, false)
+                .putBoolean(Flag.SHOW_NAV_BUTTONS.key, false)
+                .putBoolean(Flag.SHOW_DRAG_BTN.key, false).apply()
+        }
+        val removed = setOf(Control.HIDE, Control.NAVIGATION, Control.DRAG)
+        await("recovery buttons removed and navigation restored") {
+            val labels = views(lower.displayId).map { it.contentDescription }.toSet()
+            removed.none { it.label in labels } && Control.STOP.label in labels
+        }
+        ui {
+            attachedOverlayState().check("recovery controls removed", removed = removed)
+            prefs.edit().putBoolean(Flag.SHOW_HIDE_BTN.key, true)
+                .putBoolean(Flag.NAV_BUTTONS_ENABLED.key, true)
+                .putBoolean(Flag.DRAG_MODE_ENABLED.key, false)
+                .putBoolean(Flag.SHOW_NAV_BUTTONS.key, true)
+                .putBoolean(Flag.SHOW_DRAG_BTN.key, true)
+                .putBoolean(Flag.HIDE_FLOATING_DISABLE_COMPONENT.key, true).apply()
+        }
+        await("recovery buttons recreated") {
+            val labels = views(lower.displayId).map { it.contentDescription }.toSet()
+            removed.all { it.label in labels }
+        }
+        ui {
+            val replacement = button(Control.HIDE)
+            assertNotSame("Eye window recreated", eye, replacement)
+            attachedOverlayState().check("recovery controls recreated")
+            assertTrue(replacement.performClick())
+            attachedOverlayState().check("replacement auto-disable tap", false, false, setOf(Control.HIDE))
+            assertTrue(replacement.performLongClick())
+            attachedOverlayState().check("replacement hold override", false, true, setOf(Control.HIDE))
+        }
+    }
+
+    @Test fun blackoutTracksRecoveryWindowsAndPreservesCursorAndGhost() {
+        configureAllOverlayControls()
+        prefs.edit().putBoolean(Flag.LIGHT_OFF_KEEP_CONTROLS.key, true)
+            .putBoolean(Flag.LIGHT_OFF_HIDE_BOTTOM_BUTTON.key, true)
+            .putBoolean(Flag.LIGHT_OFF_PRIMARY_BUTTON.key, true).apply()
+        start()
+        val primary = Display.DEFAULT_DISPLAY
+        val cursor = ui { views(primary).filterIsInstance<CursorDotView>().single() }
+        ui {
+            assertTrue(button(Control.LIGHT).performClick())
+            val state = PointerBus.get()
+            PointerBus.set(state.displayW / 3f, state.displayH / 3f)
+            PointerBus.setGhostCursor(state.displayW / 4f, state.displayH / 4f)
+        }
+        try {
+            await("cursor and ghost visible in blackout") {
+                val cursors = views(primary).filterIsInstance<CursorDotView>().toList()
+                cursors.size == 2 && cursor in cursors && cursors.all { it.isShown && it.alpha > 0f }
+            }
+            val firstRecovery = ui {
+                attachedOverlayState().check("blackout blind input", false, true, emptySet(), blackout = true, upperRecovery = true)
+                views(primary).filterIsInstance<ImageButton>().single { it === it.rootView }.also {
+                    prefs.edit().putBoolean(Flag.LIGHT_OFF_HIDE_BOTTOM_BUTTON.key, false).apply()
+                }
+            }
+            await("upper bulb fully detached") { firstRecovery.parent == null && !firstRecovery.isAttachedToWindow }
+            ui {
+                attachedOverlayState().check("blackout lower recovery", false, true, setOf(Control.LIGHT), blackout = true)
+                prefs.edit().putBoolean(Flag.LIGHT_OFF_KEEP_CONTROLS.key, false).apply()
+                attachedOverlayState().check("blackout with controls visible", blackout = true)
+                assertTrue(button(Control.DRAG).performClick())
+                attachedOverlayState().check("blackout retains pad gestures during editing", editing = true, blackout = true)
+                assertTrue(button(Control.DRAG).performClick())
+                assertTrue(button(Control.HIDE).performLongClick())
+                prefs.edit().putBoolean(Flag.LIGHT_OFF_KEEP_CONTROLS.key, true)
+                    .putBoolean(Flag.LIGHT_OFF_HIDE_BOTTOM_BUTTON.key, true).apply()
+                // Showing the lower bulb clears the upper-bulb preference in the settings UI.
+                prefs.edit().putBoolean(Flag.LIGHT_OFF_PRIMARY_BUTTON.key, true).apply()
+            }
+            await("upper bulb reattached") { views(primary).any { it is ImageButton && it === it.rootView } }
+            val recovered = ui {
+                attachedOverlayState().check("blackout with pass-through", false, false, emptySet(),
+                    blackout = true, upperRecovery = true)
+                views(primary).filterIsInstance<ImageButton>().single { it === it.rootView }.also {
+                    assertTrue(it.performClick())
+                }
+            }
+            await("upper bulb removed after recovery") { recovered.parent == null && !recovered.isAttachedToWindow }
+            ui {
+                attachedOverlayState().check("upper recovery preserves pass-through", interactive = false)
+                assertTrue(button(Control.HIDE).performLongClick())
+                attachedOverlayState().check("blackout input restored")
+            }
+        } finally {
+            PointerBus.clearGhostCursor()
+        }
+        await("ghost removed while main cursor stays attached") {
+            views(primary).filterIsInstance<CursorDotView>().singleOrNull() === cursor
+        }
+        ui {
+            assertTrue(button(Control.STOP).performClick())
+        }
+        await("all overlay windows removed") {
+            !PointerService.running.value && (views(primary) + views(lower.displayId)).none {
+                (it.layoutParams as? LayoutParams)?.type == LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
+        }
+    }
+
+    private fun View.dispatchButtonEvent(action: Int, downTime: Long): Boolean {
+        val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, width / 2f, height / 2f, 0)
+        return try {
+            dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    private fun holdEyeThroughTouchEvents() {
+        val eye = ui { button(Control.HIDE) }
+        val down = SystemClock.uptimeMillis()
+        ui {
+            assertTrue("Eye window must accept input", eye.windowTouchable())
+            assertTrue("Eye consumed DOWN", eye.dispatchButtonEvent(MotionEvent.ACTION_DOWN, down))
+        }
+        // The long-press callback needs the main looper while the finger stays down.
+        SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 150)
+        ui { assertTrue("Eye consumed UP", eye.dispatchButtonEvent(MotionEvent.ACTION_UP, down)) }
+    }
+
+    @Test fun floatingButtonDownUsesDragHandlerOnlyWhileEditing() {
+        configureAllOverlayControls()
+        start()
+        fun verifyDownAndCancel(editing: Boolean) {
+            ui {
+                for (control in Control.entries.filter { it.available }) {
+                    val view = button(control)
+                    val down = SystemClock.uptimeMillis()
+                    assertTrue("${control.name} window accepts input", view.windowTouchable())
+                    try {
+                        assertTrue("${control.name} consumed DOWN", view.dispatchButtonEvent(MotionEvent.ACTION_DOWN, down))
+                        assertEquals("${control.name} pressed state with editing=$editing", !editing, view.isPressed)
+                    } finally {
+                        view.dispatchButtonEvent(MotionEvent.ACTION_CANCEL, down)
+                    }
+                    assertFalse("${control.name} cleared pressed on cancel", view.isPressed)
+                }
+            }
+        }
+        verifyDownAndCancel(editing = false)
+        holdEyeThroughTouchEvents()
+        ui { assertTrue("Normal eye hold enables pass-through", pads().none { it.windowTouchable() }) }
+        holdEyeThroughTouchEvents()
+        ui {
+            assertTrue("Second eye hold restores input", pads().all { it.windowTouchable() })
+            prefs.edit().putBoolean(Flag.DRAG_MODE_ENABLED.key, true).apply()
+        }
+        verifyDownAndCancel(editing = true)
+        holdEyeThroughTouchEvents()
+        ui { assertTrue("Stationary edit hold is consumed by drag handler", pads().all { it.windowTouchable() }) }
+    }
+
+    @Test fun eyeCanRecoverInputWhenShowingDragRestoresEditingDuringPassThrough() {
+        configureAllOverlayControls()
+        start()
+        fun tapDrag() {
+            val drag = button(Control.DRAG)
+            val down = SystemClock.uptimeMillis()
+            assertTrue("Drag consumed DOWN", drag.dispatchButtonEvent(MotionEvent.ACTION_DOWN, down))
+            assertTrue("Drag consumed UP", drag.dispatchButtonEvent(MotionEvent.ACTION_UP, down))
+        }
+        val originalDrag = ui {
+            val drag = button(Control.DRAG)
+            assertTrue("Drag initially accepts touch", drag.windowTouchable())
+            assertTrue("Pad surfaces initially visible", pads().all { it.isShown })
+            tapDrag()
+            drag
+        }
+        await("Drag tap enables editing and hides pad surfaces") {
+            prefs[Flag.DRAG_MODE_ENABLED] && pads().none { it.isShown }
+        }
+        ui { prefs.edit().putBoolean(Flag.SHOW_DRAG_BTN.key, false).apply() }
+        await("Drag button detached after hiding it in settings") {
+            originalDrag.parent == null && !originalDrag.isAttachedToWindow
+        }
+        ui {
+            assertTrue("Hiding Drag retains its stored editing flag", prefs[Flag.DRAG_MODE_ENABLED])
+            assertTrue("Hiding Drag suspends editing and restores pad surfaces",
+                pads().all { it.isShown && it.windowTouchable() })
+        }
+        holdEyeThroughTouchEvents()
+        ui {
+            assertTrue("Eye hold engaged pass-through while editing was suspended", pads().none { it.windowTouchable() })
+            prefs.edit().putBoolean(Flag.SHOW_DRAG_BTN.key, true).apply()
+        }
+        await("Drag button recreated after restoring it in settings") {
+            views(lower.displayId).any { it.contentDescription == Control.DRAG.label }
+        }
+        ui {
+            assertTrue("Stored editing flag was retained", prefs[Flag.DRAG_MODE_ENABLED])
+            assertTrue("Showing Drag resumes editing and hides pad surfaces", pads().none { it.isShown })
+            assertTrue("Showing Drag preserves pass-through", pads().none { it.windowTouchable() })
+            assertFalse("Drag cannot exit editing during pass-through", button(Control.DRAG).windowTouchable())
+        }
+        holdEyeThroughTouchEvents()
+        ui {
+            assertTrue("Eye hold must restore access to Drag while editing", button(Control.DRAG).windowTouchable())
+            tapDrag()
+        }
+        await("Drag tap exits editing and restores visible, interactive pads") {
+            !prefs[Flag.DRAG_MODE_ENABLED] && pads().all { it.isShown && it.windowTouchable() }
+        }
+    }
+
+    @Test fun opacityChangesPresentationWithoutChangingTouchability() {
+        configureAllOverlayControls()
+        start()
+        ui {
+            val eye = button(Control.HIDE)
+            val buttons = Control.entries.filter { it.available }.associateWith { button(it) }
+            val maximum = context.getSystemService(android.hardware.input.InputManager::class.java)
+                .maximumObscuringOpacityForTouch
+            val passiveBounds = (buttons.filterKeys { it != Control.HIDE }.values + pads().map { it.rootView })
+                .associateWith {
+                    val lp = it.layoutParams as LayoutParams
+                    android.graphics.Rect(lp.x, lp.y, lp.x + lp.width, lp.y + lp.height)
+                }
+            // Each overlap is represented at a point formed from a pair of rectangle edges.
+            val points = passiveBounds.values.flatMap { x -> passiveBounds.values.map { y -> x.left to y.top } }
+            val caps = passiveBounds.mapValues { (_, bounds) ->
+                val depth = points.filter { (x, y) -> bounds.contains(x, y) }.maxOf { (x, y) ->
+                    passiveBounds.values.count { it.contains(x, y) }
+                }
+                (1.0 - Math.pow(1.0 - maximum.toDouble(), 1.0 / depth)).toFloat()
+            }
+            fun verifyOpacity(view: View, requested: Float, interactive: Boolean, imageAlpha: Int? = null) {
+                val windowAlpha = (view.layoutParams as LayoutParams).alpha
+                val label = "Opacity $requested, interactive=$interactive, view=${view.contentDescription ?: "pad"}"
+                val cap = if (interactive) 1f else checkNotNull(caps[view])
+                val expected = minOf(requested, cap)
+                assertEquals("$label window alpha", if (interactive) 1f else expected, windowAlpha, 0.00001f)
+                assertEquals("$label window touchability", interactive, view.windowTouchable())
+                val windowAndView = windowAlpha * view.alpha
+                if (view is ImageButton) {
+                    val backgroundAlpha = (view.background as GradientDrawable).alpha
+                    if (interactive) {
+                        assertEquals("$label icon drawable alpha", imageAlpha, view.imageAlpha)
+                        assertEquals("$label background drawable alpha", imageAlpha, backgroundAlpha)
+                    }
+                    assertEquals("$label effective icon alpha", expected, windowAndView * view.imageAlpha / 255f, 0.00001f)
+                    assertEquals("$label effective background alpha", expected, windowAndView * backgroundAlpha / 255f, 0.00001f)
+                    if (expected > 0f) {
+                        assertTrue("$label icon remains drawn", view.isShown && windowAndView * view.imageAlpha > 0f)
+                    }
+                } else {
+                    assertEquals("$label effective card alpha", expected, windowAndView, 0.00001f)
+                    if (expected > 0f) assertTrue("$label card remains drawn", view.isShown && windowAndView > 0f)
+                }
+            }
+
+            for (interactive in listOf(true, false)) {
+                for (percent in listOf(0, 25, 100)) {
+                    prefs.edit().putInt(IntSetting.BUTTON_OPACITY.key, percent)
+                        .putInt(IntSetting.TRACKPAD_OPACITY.key, percent).apply()
+                    val drawableAlpha = percent * 255 / 100
+                    for ((control, icon) in buttons) {
+                        verifyOpacity(icon, drawableAlpha / 255f, interactive || control == Control.HIDE, drawableAlpha)
+                    }
+                    for (pad in pads()) {
+                        verifyOpacity(pad.rootView, percent / 100f, interactive)
+                        for (header in pad.rootView.allViews.filterIsInstance<ImageButton>()) {
+                            assertEquals("Header icon opacity", drawableAlpha, header.imageAlpha)
+                            assertEquals("Header background opacity", drawableAlpha, (header.background as GradientDrawable).alpha)
+                        }
+                    }
+                }
+                assertTrue(eye.performLongClick())
+            }
+            assertTrue(button(Control.NAVIGATION).performClick())
+        }
+        await("floating navigation removed for header opacity test") {
+            views(lower.displayId).none { it.contentDescription == Control.STOP.label }
+        }
+        ui {
+            prefs.edit().putInt(IntSetting.BUTTON_OPACITY.key, 0).apply()
+            val headers = pads().flatMap { it.rootView.allViews.filterIsInstance<ImageButton>().toList() }
+            assertEquals(8, headers.size)
+            assertTrue("Visible header rows remain interactive at zero button opacity",
+                headers.all { it.isShown && it.hasOnClickListeners() && it.windowTouchable() })
         }
     }
 
