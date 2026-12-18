@@ -41,6 +41,6 @@ class LegacyBackupTest {
 
     @Test fun mirrorExitControlStaysFirstAndOnlyExitIsHidden() {
         assertEquals(MirrorControl.EXIT, MirrorControl.entries.first { it.slot == 0 })
-        assertEquals(4, MirrorControl.entries.filter { it != MirrorControl.EXIT }.size)
+        assertEquals(5, MirrorControl.entries.filter { it != MirrorControl.EXIT }.size)
     }
 }

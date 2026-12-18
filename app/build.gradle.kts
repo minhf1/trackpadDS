@@ -23,11 +23,15 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures { buildConfig = true }
+
     buildTypes {
         debug {
+            buildConfigField("boolean", "TRACE_OVERLAY_INPUT", isolatedTests.toString())
             if (isolatedTests) applicationIdSuffix = ".automation"
         }
         release {
+            buildConfigField("boolean", "TRACE_OVERLAY_INPUT", "false")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

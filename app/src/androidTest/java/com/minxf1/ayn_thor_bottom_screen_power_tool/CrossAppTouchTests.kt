@@ -112,7 +112,15 @@ class CrossAppTouchTests {
         val scenario = ActivityScenario.launch(MainActivity::class.java, options.toBundle())
         fun button(control: Control) = lowerViews(displayId).filterIsInstance<ImageButton>()
             .singleOrNull { it.contentDescription == control.label }
+        val trace = OverlapTrace(prefs)
+        fun inject(label: String, point: Point, gesture: String) {
+            val command = "input -d $displayId $gesture"
+            ui { trace.snapshot("$label | $command", point, lowerViews(displayId)) }
+            val output = shell(command)
+            check(output.isBlank()) { "$label: $command returned $output" }
+        }
         try {
+            ui { trace.start() }
             scenario.onActivity { it.startForegroundService(service) }
             await("laid-out pad and overlapping button") {
                 ui {
@@ -145,7 +153,7 @@ class CrossAppTouchTests {
                     PointerBus.set(cursor.displayW / 2f, cursor.displayH / 2f)
                     PointerBus.get()
                 }
-                shell("input -d $displayId swipe ${point.x} ${point.y} ${point.x + travel} ${point.y} 250")
+                inject(label, point, "swipe ${point.x} ${point.y} ${point.x + travel} ${point.y} 250")
                 instrumentation.waitForIdleSync()
                 val cursor = PointerBus.get()
                 check((cursor.x != origin.x || cursor.y != origin.y) == expectedMove) {
@@ -155,12 +163,13 @@ class CrossAppTouchTests {
 
             fun verifyPriority(label: String) {
                 check(!prefs[Flag.ALWAYS_SWIPE_ENABLED])
-                shell("input -d $displayId tap ${overlapPoint.x} ${overlapPoint.y}")
+                inject("$label, tap on", overlapPoint, "tap ${overlapPoint.x} ${overlapPoint.y}")
                 await("$label: overlapping button toggles on") { prefs[Flag.ALWAYS_SWIPE_ENABLED] }
-                shell("input -d $displayId tap ${overlapPoint.x} ${overlapPoint.y}")
+                inject("$label, tap off", overlapPoint, "tap ${overlapPoint.x} ${overlapPoint.y}")
                 await("$label: overlapping button toggles off") { !prefs[Flag.ALWAYS_SWIPE_ENABLED] }
                 swipe(overlapPoint, "$label, swipe over button", expectedMove = false)
                 // A swipe ending inside the button can also count as its click.
+                ui { trace.resetPreference() }
                 check(prefs.edit().putBoolean(Flag.ALWAYS_SWIPE_ENABLED.key, false).commit())
                 swipe(exposedPoint, "$label, swipe on exposed pad", expectedMove = true)
             }
@@ -170,7 +179,7 @@ class CrossAppTouchTests {
             check(ui { eye.performLongClick() })
             awaitInputFrames(eye, "pass-through")
             swipe(overlapPoint, "pass-through, swipe over overlap", expectedMove = false)
-            shell("input -d $displayId tap ${overlapPoint.x} ${overlapPoint.y}")
+            inject("pass-through, tap", overlapPoint, "tap ${overlapPoint.x} ${overlapPoint.y}")
             instrumentation.waitForIdleSync()
             check(!prefs[Flag.ALWAYS_SWIPE_ENABLED]) { "Button responded during pass-through" }
             check(ui { eye.performLongClick() })
@@ -196,7 +205,14 @@ class CrossAppTouchTests {
             ui { check(eye.performClick() && eye.performLongClick()) }
             awaitInputFrames(eye, "hidden interactive")
             verifyPriority("hidden interactive")
+        } catch (failure: Throwable) {
+            val report = ui {
+                trace.snapshot("failure", null, lowerViews(displayId))
+                trace.report()
+            }
+            throw AssertionError("${failure.message}\n$report", failure)
         } finally {
+            ui { trace.stop() }
             context.stopService(service)
             try {
                 await("overlay shutdown") { ui { !PointerService.running.value } }
@@ -437,9 +453,9 @@ class CrossAppTouchTests {
         .flatMap { it.allViews }.toList()
 
     private fun Rect.center() = Point(centerX(), centerY())
+}
 
-    private fun View.screenBounds(): Rect {
-        val position = IntArray(2).also(::getLocationOnScreen)
-        return Rect(position[0], position[1], position[0] + width, position[1] + height)
-    }
+internal fun View.screenBounds(): Rect {
+    val position = IntArray(2).also(::getLocationOnScreen)
+    return Rect(position[0], position[1], position[0] + width, position[1] + height)
 }

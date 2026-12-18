@@ -10,8 +10,8 @@ class SettingsAndGeometryTest {
         assertEquals(keys.size, keys.distinct().size)
         IntSetting.entries.forEach { assertTrue(it.key, it.default in it.range) }
         FloatSetting.entries.forEach { assertEquals(it.default, it.parse(null)) }
-        assertEquals(5, MirrorControl.entries.map { it.positionKey }.distinct().size)
-        assertEquals(5, MirrorControl.entries.map { it.slot }.distinct().size)
+        assertEquals(MirrorControl.entries.size, MirrorControl.entries.map { it.positionKey }.distinct().size)
+        assertEquals(MirrorControl.entries.size, MirrorControl.entries.map { it.slot }.distinct().size)
     }
 
     @Test fun legacyBackupNumbersConvertToTheConsumerType() {

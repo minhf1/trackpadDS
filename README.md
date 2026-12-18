@@ -11,7 +11,13 @@ Discord support server: https://discord.gg/MzwXzC4K6s
 ## Features
 - Two main feature sets:
   - Trackpad and action buttons: overlays for left/right trackpads plus floating navigation and control buttons.
-  - Screen mirror mode: mirrors the primary screen to the bottom screen and forwards touch input.
+  - Screen mirror mode displays the upper screen on the lower screen and forwards touch input.
+    - Tap **Crop mirror**, then drag a box around the region you want to enlarge. Drag inside the box to move it or use the corners to resize it. Touch forwarding pauses while you edit.
+    - Choose **Fit to screen** to match the lower display's aspect ratio. Freeform selections keep their proportions and may leave black margins.
+    - Tap **Place** to preview the region on the lower screen. Drag it to move it or drag a corner to resize. Tap **+ Add** to crop another region from the full mirror and place it on the same screen.
+    - Tap a region to bring it forward. **Next** cycles through stacked regions. **Edit** changes the selected source and **Remove** deletes the selection.
+    - **Lock** saves the layout for future sessions. The top region under your finger receives the entire gesture. Empty areas ignore taps.
+    - Reopen **Crop mirror** to rearrange the layout. **Cancel** discards arrangement changes. When one region remains, choose **Reset → Lock** to return to the full mirror.
 - Overlay elements are togglable, rearrangeable, resizable, and support configurable opacity.
 
 ## Demo and guide video

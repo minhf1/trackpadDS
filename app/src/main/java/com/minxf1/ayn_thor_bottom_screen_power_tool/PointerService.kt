@@ -798,6 +798,7 @@ class PointerService : Service() {
     }
 
     private fun onControlClick(control: Control) {
+        observeOverlayInput { click(control) }
         val service = PointerAccessibilityService.instance
         val cursor = PointerBus.get()
         when (control) {
@@ -1211,6 +1212,7 @@ class PointerService : Service() {
             }
         }
         view.setOnTouchListener { target, event ->
+            observeOverlayInput { touch(target, event) }
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 corner = pad?.corners?.firstOrNull {
                     it.hit(event.x, event.y, target.width, target.height, dp(metrics, 40))

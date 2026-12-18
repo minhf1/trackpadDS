@@ -2,6 +2,7 @@ package com.minxf1.ayn_thor_bottom_screen_power_tool
 
 object MirrorConstants {
     object Prefs {
+        const val REGION = "mirror_region"
         const val DRAG_ENABLED = "drag_enabled"
     }
 

@@ -8,12 +8,13 @@ data class MirrorPoint(val x: Float, val y: Float, val outsideX: Boolean, val ou
 
 /** Pure conversion from lower-display touches to primary-display pixels. */
 object MirrorTouchMapper {
-    fun map(
+    internal fun map(
         rawX: Float,
         rawY: Float,
         cast: MirrorCastRect,
         primaryW: Int,
-        primaryH: Int
+        primaryH: Int,
+        crop: MirrorCrop = MirrorCrop.FULL
     ): MirrorPoint {
         val w = cast.width.coerceAtLeast(1f)
         val h = cast.height.coerceAtLeast(1f)
@@ -22,8 +23,8 @@ object MirrorTouchMapper {
         val maxX = (primaryW - 1).coerceAtLeast(0).toFloat()
         val maxY = (primaryH - 1).coerceAtLeast(0).toFloat()
         return MirrorPoint(
-            x = (localX / w * primaryW).coerceIn(0f, maxX),
-            y = (localY / h * primaryH).coerceIn(0f, maxY),
+            x = ((crop.left + (localX / w).coerceIn(0f, 1f) * crop.width) * primaryW).coerceIn(0f, maxX),
+            y = ((crop.top + (localY / h).coerceIn(0f, 1f) * crop.height) * primaryH).coerceIn(0f, maxY),
             outsideX = localX < 0f || localX > w,
             outsideY = localY < 0f || localY > h
         )

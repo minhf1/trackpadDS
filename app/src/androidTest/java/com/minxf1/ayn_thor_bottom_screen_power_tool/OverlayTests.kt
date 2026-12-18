@@ -62,7 +62,7 @@ abstract class OverlayTests(private val profile: String) {
         .flatMap { it.allViews }
 
     protected fun pads() = views(lower.displayId).filterIsInstance<TrackpadView>().toList()
-    protected fun button(control: Control) = views(lower.displayId).filterIsInstance<ImageButton>()
+    protected fun button(control: ButtonArt) = views(lower.displayId).filterIsInstance<ImageButton>()
         .single { it.contentDescription == control.label }
 
     private fun hasStartLabel(label: String) = views(Display.DEFAULT_DISPLAY)

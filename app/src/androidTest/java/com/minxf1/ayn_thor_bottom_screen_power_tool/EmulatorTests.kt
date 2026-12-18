@@ -634,6 +634,7 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
             await("mirror edit mode disabled") { !mirrorEditing() }
         }
         verifyLiveFrames(enduranceSeconds)
+        verifyMirrorCrop()
         if (!physical) {
             // Window roots enter WindowInspector after a layout pass. Create the passive windows
             // before the tap so we can inspect the indicator during its short visible interval.
@@ -689,6 +690,164 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
         }
     }
 
+    private fun verifyMirrorCrop() {
+        val scenario = checkNotNull(activity)
+        lateinit var target: View
+        val taps = java.util.concurrent.CopyOnWriteArrayList<Pair<Float, Float>>()
+        val moves = java.util.concurrent.CopyOnWriteArrayList<Pair<Float, Float>>()
+        scenario.onActivity { owner ->
+            target = object : View(owner) {
+                override fun onDraw(canvas: android.graphics.Canvas) {
+                    canvas.drawColor(Color.RED)
+                    canvas.drawRect(width * .55f, 0f, width.toFloat(), height * .5f,
+                        android.graphics.Paint().apply { color = Color.GREEN })
+                }
+            }.apply {
+                setOnTouchListener { _, e ->
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) taps.add(e.rawX to e.rawY)
+                    if (e.actionMasked == MotionEvent.ACTION_MOVE) moves.add(e.rawX to e.rawY)
+                    true
+                }
+            }
+            owner.findViewById<FrameLayout>(android.R.id.content).addView(target)
+        }
+        fun surface() = views(lower.displayId).filterIsInstance<SurfaceView>().single { it.isShown }
+        fun cropButton() = views(lower.displayId).filterIsInstance<android.widget.ImageButton>()
+            .single { it.contentDescription == MirrorControl.CROP.control.label }
+        fun panel() = views(lower.displayId).filterIsInstance<MirrorCropEditor>().singleOrNull()
+        val input = "input -d ${lower.displayId}"
+        fun send(command: String) {
+            if (physical) ui {
+                check(surface().isShown && surface().display.displayId == lower.displayId &&
+                    surface().windowVisibility == View.VISIBLE && target.isShown &&
+                    target.windowVisibility == View.VISIBLE && PointerService.instance?.mirrorSession?.ready == true) {
+                    "The isolated mirror and test target must remain visible"
+                }
+            }
+            mirrorShell("$input $command")
+        }
+        fun arrangePanel() = views(lower.displayId).filterIsInstance<MirrorArrangement>().singleOrNull()
+        fun settled() = PointerService.instance?.mirrorSession?.ready == true &&
+            !surface().isLayoutRequested && surface().width > 0
+        fun open() {
+            val center = ui {
+                val button = cropButton()
+                val pos = IntArray(2)
+                button.getLocationOnScreen(pos)
+                "${pos[0] + button.width / 2} ${pos[1] + button.height / 2}"
+            }
+            send("tap $center")
+            await("crop editor or placement") {
+                ((panel()?.width ?: 0) > 0 || (arrangePanel()?.width ?: 0) > 0) && settled()
+            }
+        }
+        fun action(text: String) {
+            ui {
+                val button = views(lower.displayId).filterIsInstance<android.widget.Button>().single { it.text == text }
+                assertTrue(button.performClick())
+            }
+            await("capture after $text") { settled() }
+        }
+        fun point(x: Float, y: Float): String = ui {
+            val viewport = surface().parent as View
+            val pos = IntArray(2)
+            viewport.getLocationOnScreen(pos)
+            "${(pos[0]+viewport.width*x).toInt()} ${(pos[1]+viewport.height*y).toInt()}"
+        }
+        try {
+            open()
+            send("swipe ${point(.1f,.2f)} ${point(.6f,.8f)} 350")
+            assertTrue("Selecting a crop must not touch the source app", taps.isEmpty())
+            action("Place")
+            action("Lock")
+            await("off-center crop locked") { panel() == null && cropButton().isSelected &&
+                surface().scaleX > 1.4f && !surface().isLayoutRequested }
+            send("tap ${point(.5f,.5f)}")
+            await("crop center delivered") { taps.isNotEmpty() }
+            val bounds = target.context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            assertEquals(bounds.width() * .35f, taps.single().first, 8f)
+            assertEquals(bounds.height() * .5f, taps.single().second, 8f)
+            send("swipe ${point(.3f,.4f)} ${point(.7f,.6f)} 550")
+            await("cropped swipe reaches upper display") {
+                taps.size >= 2 && moves.any { it.first > bounds.width() * .41f }
+            }
+            assertEquals(bounds.width() * .25f, taps[1].first, 8f)
+            assertEquals(bounds.height() * .44f, taps[1].second, 8f)
+            assertTrue(moves.all { it.first in bounds.width() * .24f..bounds.width() * .46f })
+            open()
+            action("Cancel")
+            await("cancel restores crop") { cropButton().isSelected && surface().scaleX > 1.4f }
+            open()
+            action("Edit")
+            ui { views(lower.displayId).filterIsInstance<android.widget.CheckBox>().single().performClick() }
+            action("Place")
+            action("Lock")
+            await("fit fills both dimensions") {
+                val viewport = surface().parent as View
+                val root = viewport.parent as View
+                viewport.width == root.width && viewport.height == root.height
+            }
+            open()
+            action("+ Add")
+            send("swipe ${point(.55f,.15f)} ${point(.9f,.55f)} 350")
+            action("Place")
+            await("two live regions") { arrangePanel()?.draft?.size == 2 && surface() is MirrorMosaic }
+            send("swipe ${point(.5f,.5f)} ${point(.69f,.5f)} 300")
+            await("second region moved") { (arrangePanel()?.draft?.last()?.cx ?: 0f) > .65f }
+            action("Lock")
+            await("locked arrangement") { arrangePanel() == null && surface() is MirrorMosaic }
+            val mosaic = ui { surface() }
+            val handler = Handler(Looper.getMainLooper())
+            var colors = emptyList<Int>()
+            fun correctColors() = colors.size == 2 &&
+                Color.red(colors[0]) > 200 && Color.green(colors[1]) > 200 &&
+                Color.green(colors[0]) < 50 && Color.red(colors[1]) < 50
+            val deadline = SystemClock.elapsedRealtime() + 7000
+            do {
+                val pixels = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+                val done = java.util.concurrent.CountDownLatch(1)
+                PixelCopy.request(mosaic, pixels, { result ->
+                    if (result == PixelCopy.SUCCESS) colors = listOf(pixels.getPixel(20, 50), pixels.getPixel(69, 50))
+                    done.countDown()
+                }, handler)
+                check(done.await(2, TimeUnit.SECONDS))
+                pixels.recycle()
+                if (correctColors()) break
+                SystemClock.sleep(100)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            assertTrue("Composed regions must show red and green, got $colors", correctColors())
+            val before = taps.size
+            send("tap ${point(.69f,.5f)}")
+            await("top region receives tap") { taps.size > before }
+            assertEquals(bounds.width() * .725f, taps.last().first, 14f)
+            assertEquals(bounds.height() * .35f, taps.last().second, 14f)
+            send("tap ${point(.2f,.5f)}")
+            await("back region receives separate tap") { taps.size > before + 1 }
+            assertTrue(taps.last().first < bounds.width() * .3f)
+            open()
+            val corner = ui {
+                val draft = arrangePanel()!!.draft
+                val view = surface()
+                val tile = MirrorBoard(view.width, view.height, bounds.width(), bounds.height()).place(draft.last())
+                val r = tile.frame
+                (r.left + r.width - 8) / view.width to (r.top + r.height - 8) / view.height
+            }
+            val grip = point(corner.first, corner.second)
+            send("swipe $grip ${point(.8f, .59f)} 300")
+            await("corner resize from $grip") { (arrangePanel()?.draft?.last()?.scale ?: 1f) < .45f }
+            action("Next")
+            action("Next")
+            action("Remove")
+            action("Reset")
+            action("Lock")
+            await("original mirror restored") { !cropButton().isSelected && surface().scaleX == 1f &&
+                !surface().isLayoutRequested && !context.getSharedPreferences(Stores.MIRROR, android.content.Context.MODE_PRIVATE)
+                    .contains(MirrorConstants.Prefs.REGION) }
+        } finally {
+            scenario.onActivity { (target.parent as? android.view.ViewGroup)?.removeView(target) }
+        }
+    }
+
     private fun mirrorEditing(): Boolean =
         context.getSharedPreferences(Stores.MIRROR, android.content.Context.MODE_PRIVATE)
             .getBoolean(MirrorConstants.Prefs.DRAG_ENABLED, false)
@@ -721,7 +880,7 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
     }
 
     private fun verifyMirrorControlsWhileEditing() {
-        for (control in listOf(MirrorControl.BACK, MirrorControl.HOME, MirrorControl.RECENTS)) {
+        for (control in listOf(MirrorControl.BACK, MirrorControl.HOME, MirrorControl.RECENTS, MirrorControl.CROP)) {
             val view = button(control.control)
             assertMirrorInputView(control.name, view)
             assertTrue("${control.name} keeps its click listener", view.isClickable && view.hasOnClickListeners())
