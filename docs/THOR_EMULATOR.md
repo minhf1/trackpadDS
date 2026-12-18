@@ -27,6 +27,8 @@ Both profiles exercise layout, stop/restart, click-through, cursor movement, bla
 
 Run `python tools/device_tests.py emulator --cross-app-only` to isolate overlap and touch routing. The emulator taps a receiver running under a separate app UID, then checks the same locations with the overlays removed. The suite also checks that an interactive button on a pad wins the tap and that removing the button exposes the pad again. These tests run in the full emulator profile too.
 
+If the overlap priority check fails, look for `Recent overlap events` in the runner's saved failure log. For a longer trace after either outcome, run `adb -s <emulator-serial> logcat -d -s OverlapTrace:I`. Each command lists the button and pad bounds, visibility, alpha and app-requested window touchability. The trace includes touch recipients, the first move per view, click callbacks, preference changes and the first pad cursor movement per gesture. A missing touch means no instrumented overlay reported it. Only the separate receiver test confirms delivery to another app.
+
 ### One recording approval on the Thor
 
 Use `device --mirror` for all ordinary physical checks plus mirror coverage. End any active recording and keep private content off the display. The runner temporarily adds the isolated gesture service and restores the previous accessibility settings during cleanup. Keep USB connected until it finishes.

@@ -108,6 +108,7 @@ class TrackpadView(ctx: Context) : View(ctx) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        observeOverlayInput { touch(this@TrackpadView, e) }
         if (!touchInputEnabled) return false
         val alwaysSwipeEnabled = uiPrefs[Flag.ALWAYS_SWIPE_ENABLED]
         activePointerCount = when (e.actionMasked) {
@@ -222,6 +223,7 @@ class TrackpadView(ctx: Context) : View(ctx) {
                     dyRawTotal
                 )
                 PointerBus.moveBy(dx, dy)
+                observeOverlayInput { cursorMoved(this@TrackpadView) }
                 if (isPrimaryHoldActive) {
                     val s = PointerBus.get()
                     PointerAccessibilityService.instance?.touchHoldMove(s.x, s.y)
