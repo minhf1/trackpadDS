@@ -71,58 +71,6 @@ object UiConstants {
         const val TRI_SIZE_RATIO = 0.22f
     }
 
-    // Slider bounds/defaults used by settings UI.
-    object Sliders {
-        const val OPACITY_MAX = 100
-        const val OPACITY_DEFAULT = 100
-        const val STEPS = 100
-
-        const val CURSOR_SENSITIVITY_MIN = 0.5f
-        const val CURSOR_SENSITIVITY_MAX = 6f
-        const val CURSOR_SENSITIVITY_DEFAULT = 4.5f
-
-        const val SCROLL_SENSITIVITY_MIN = 1f
-        const val SCROLL_SENSITIVITY_MAX = 4f
-        const val SCROLL_SENSITIVITY_DEFAULT = 2f
-
-        const val CURSOR_FADE_MIN_MS = 250
-        const val CURSOR_FADE_MAX_MS = 5000
-        const val CURSOR_FADE_DEFAULT_MS = 1000
-
-        const val TRACKPAD_CLICK_TIMEOUT_MIN_MS = 50
-        const val TRACKPAD_CLICK_TIMEOUT_MAX_MS = 500
-        const val TRACKPAD_CLICK_TIMEOUT_DEFAULT_MS = 200
-
-        const val TRACKPAD_CLICK_DISTANCE_MIN_PX = 5
-        const val TRACKPAD_CLICK_DISTANCE_MAX_PX = 80
-        const val TRACKPAD_CLICK_DISTANCE_DEFAULT_PX = 20
-
-        const val AUTO_CLICK_INTERVAL_MIN_MS = 50
-        const val AUTO_CLICK_INTERVAL_MAX_MS = 1000
-        const val AUTO_CLICK_INTERVAL_DEFAULT_MS = 120
-
-        const val CURSOR_OPACITY_MIN = 0
-        const val CURSOR_OPACITY_MAX = 100
-        const val CURSOR_OPACITY_DEFAULT = 100
-
-        const val CURSOR_COLOR_MIN = 0
-        const val CURSOR_COLOR_MAX = 255
-        const val CURSOR_COLOR_R_DEFAULT = 0
-        const val CURSOR_COLOR_G_DEFAULT = 200
-        const val CURSOR_COLOR_B_DEFAULT = 83
-
-        const val CURSOR_EDGE_MIN_DP = 0
-        const val CURSOR_EDGE_MAX_DP = 6
-        const val CURSOR_EDGE_DEFAULT_DP = 1
-
-        const val CURSOR_EDGE_COLOR_MIN = 0
-        const val CURSOR_EDGE_COLOR_MAX = 255
-        const val CURSOR_EDGE_COLOR_R_DEFAULT = 0
-        const val CURSOR_EDGE_COLOR_G_DEFAULT = 123
-        const val CURSOR_EDGE_COLOR_B_DEFAULT = 0
-    }
-
-    // Backup file format version for settings export/import.
     object Backup {
         const val VERSION = 1
     }

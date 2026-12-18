@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Main screen -->
+    <string name="banner_kofi">Buy me coffee if you love the app</string>
+    <string name="banner_discord">Questions or bug reports? Join our Discord community.</string>
+    <string name="start_overlay">Start Overlay</string>
+    <string name="stop_overlay">Stop Overlay</string>
+    <string name="overlay_status_stopped">Overlay status: stopped</string>
+    <string name="overlay_status_starting">Overlay status: starting</string>
+    <string name="overlay_status_running">Overlay status: running</string>
+    <string name="overlay_status_mirroring">Overlay status: mirroring</string>
+    <string name="overlay_status_error">Overlay status: error, tap Start Overlay to retry</string>
+
+    <!-- Permissions -->
+    <string name="permission_title">How the app uses its permissions</string>
+    <string name="permission_overlay">Display over other apps: draws the trackpads, buttons and cursor on your displays.</string>
+    <string name="permission_accessibility">Accessibility service: forwards your taps, swipes and gestures, plus Back, Home and Recents, to the other display.</string>
+    <string name="permission_notification">Notifications: shows the foreground service notice while the overlay is running.</string>
+
+    <!-- Buttons section -->
+    <string name="section_buttons">Buttons</string>
+    <string name="section_buttons_subtitle">Floating controls visibility and actions</string>
+    <string name="group_trackpad_mode">Trackpad mode</string>
+    <string name="group_trackpad_mode_overlays">Overlays for the trackpad controls</string>
+    <string name="left_trackpad">Left trackpad</string>
+    <string name="right_trackpad">Right trackpad</string>
+    <string name="group_mirror_mode">Screen mirror mode</string>
+    <string name="group_mirror_mode_buttons">Buttons visible in mirror mode</string>
+
+    <!-- Opacity section -->
+    <string name="section_opacity">Opacity</string>
+    <string name="section_opacity_subtitle">Default transparency for overlays</string>
+    <string name="button_opacity">Button opacity</string>
+    <string name="trackpad_opacity">Trackpad opacity</string>
+
+    <!-- Size section -->
+    <string name="section_size">Trackpad/button size</string>
+    <string name="section_size_subtitle">Set width and height for each trackpad</string>
+    <string name="width">Width</string>
+    <string name="height">Height</string>
+    <string name="buttons">Buttons</string>
+    <string name="button_size">Button size</string>
+    <string name="copy_left_to_right">Apply left trackpad size to right</string>
+    <string name="copy_right_to_left">Apply right trackpad size to left</string>
+
+    <!-- Behavior section -->
+    <string name="section_behavior">Behavior</string>
+    <string name="section_behavior_subtitle">Cursor tuning and gestures</string>
+    <string name="group_trackpad">Trackpad</string>
+    <string name="group_trackpad_subtitle">Cursor tuning</string>
+    <string name="cursor_sensitivity">Cursor sensitivity</string>
+    <string name="cursor_fade_delay">Cursor fade delay (ms)</string>
+    <string name="cursor_opacity">Cursor opacity (%)</string>
+    <string name="cursor_pointer_shape">Use pointer cursor shape (off = circle)</string>
+    <string name="cursor_color_red">Cursor color - Red</string>
+    <string name="cursor_color_green">Cursor color - Green</string>
+    <string name="cursor_color_blue">Cursor color - Blue</string>
+    <string name="cursor_edge_thickness">Cursor edge thickness (dp)</string>
+    <string name="cursor_edge_opacity">Cursor edge opacity (%)</string>
+    <string name="cursor_edge_color_red">Cursor edge color - Red</string>
+    <string name="cursor_edge_color_green">Cursor edge color - Green</string>
+    <string name="cursor_edge_color_blue">Cursor edge color - Blue</string>
+    <string name="group_trackpad_mode_behavior">Behavior while using the trackpad</string>
+    <string name="hide_floating_disable_component">Hide floating button also disable component</string>
+    <string name="click_hold_right_click">Click button hold for a right-click</string>
+    <string name="always_swipe">Always swipe mode - allow swiping with 1 finger on trackpad good for some case where in-game pointer only regconize swipe like Wii emu</string>
+    <string name="no_return_cursor">Not returning cursor after a drag (Good for some scenario when a more desktop style cursor is needed such as PC emu or remote control)</string>
+    <string name="group_click_sensitivity">Trackpad click sensitivity</string>
+    <string name="group_click_sensitivity_subtitle">Tap timing and distance thresholds</string>
+    <string name="tap_timeout">Tap timeout (ms)</string>
+    <string name="tap_distance">Tap distance (px)</string>
+    <string name="auto_click_interval">Auto-click interval (ms)</string>
+    <string name="group_light_off">Light Off Mode</string>
+    <string name="group_light_off_subtitle">Behavior when the light overlay is enabled</string>
+    <string name="light_off_keep_controls">Keep controller element ON when Light Off</string>
+    <string name="light_off_hide_bottom">Hide bottom screen light bulb button when light off</string>
+    <string name="light_off_show_primary">Show light bulb button on primary screen when light off</string>
+    <string name="group_zoom">Zoom</string>
+    <string name="group_zoom_subtitle">Pinch gesture tuning for zoom buttons</string>
+    <string name="zoom_strength">Zoom gesture strength (%)</string>
+    <string name="zoom_duration">Zoom gesture duration (ms)</string>
+    <string name="group_haptics">Trackpad haptic feedback</string>
+    <string name="group_haptics_subtitle">Trackpad and overlay vibration controls</string>
+    <string name="haptic_button">Button haptic feedback</string>
+    <string name="haptic_trackpad_press">Trackpad press haptic feedback</string>
+    <string name="haptic_trackpad_nav">Trackpad nav button haptic feedback</string>
+    <string name="group_mirror_feedback">Mirror mode</string>
+    <string name="group_mirror_feedback_subtitle">Mirror-only feedback controls</string>
+    <string name="mirror_render_click">Render click</string>
+
+    <!-- Backup section -->
+    <string name="section_backup">Backup and import settings</string>
+    <string name="section_backup_subtitle">Save or restore overlay configuration</string>
+    <string name="backup_settings">Backup settings</string>
+    <string name="import_settings">Import settings</string>
+    <string name="backup_done">Settings backed up</string>
+    <string name="backup_failed">Failed to back up settings</string>
+    <string name="import_done">Settings imported</string>
+    <string name="import_failed">Failed to import settings</string>
+</resources>

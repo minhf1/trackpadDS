@@ -3,6 +3,10 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
+// Keep instrumentation installs and their outputs separate from the user's debug app.
+val isolatedTests = providers.gradleProperty("isolatedTests").orNull == "true"
+if (isolatedTests) layout.buildDirectory.set(layout.projectDirectory.dir("build/automation"))
+
 android {
     namespace = "com.example.ayn_thor_bottom_screen_power_tool"
     compileSdk {
@@ -20,6 +24,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (isolatedTests) applicationIdSuffix = ".automation"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(
@@ -39,10 +46,10 @@ android {
 
 dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation("androidx.appcompat:appcompat:1.6.1")
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.core:core:1.13.1")
+    implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.core.ktx)
     testImplementation(libs.junit)
+    testImplementation(libs.gson)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }
