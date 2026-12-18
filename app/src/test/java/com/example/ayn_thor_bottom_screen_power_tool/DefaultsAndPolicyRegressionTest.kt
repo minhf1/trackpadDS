@@ -74,10 +74,10 @@ class DefaultsAndPolicyRegressionTest {
         for (bits in 0 until 128) {
             fun bit(n: Int) = bits shr n and 1 == 1
             val p = OverlayPolicy(
-                hidden = bit(0), manualPassThrough = bit(1), disableWhenHidden = bit(2),
+                hidden = bit(0), passThrough = bit(1), disableWhenHidden = bit(2),
                 blackout = bit(3), keepControls = bit(4), hideLowerBulb = bit(5), upperBulb = bit(6)
             )
-            val passThrough = p.manualPassThrough || (p.hidden && p.disableWhenHidden)
+            val passThrough = bit(1)
             val blind = p.blackout && p.keepControls
             val label = p.toString()
             assertEquals(label, !passThrough, p.padTouchable(true))
@@ -102,10 +102,10 @@ class DefaultsAndPolicyRegressionTest {
     }
 
     @Test fun refreshDropsPassThroughAndHiddenWhenTheHideControlIsDisabled() {
-        val stuck = OverlayPolicy(hidden = true, manualPassThrough = true)
+        val stuck = OverlayPolicy(hidden = true, passThrough = true)
         val refreshed = stuck.refresh { it != Flag.SHOW_HIDE_BTN && it.default }
         assertFalse(refreshed.hidden)
-        assertFalse(refreshed.manualPassThrough)
+        assertFalse(refreshed.passThrough)
         assertTrue(refreshed.padTouchable(true))
     }
 

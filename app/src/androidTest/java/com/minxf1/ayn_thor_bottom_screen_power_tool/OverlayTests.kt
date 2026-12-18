@@ -143,10 +143,26 @@ abstract class OverlayTests(private val profile: String) {
             views(lower.displayId).count { it.contentDescription == Control.HIDE.label } == 1
         }
         ui {
-            button(Control.HIDE).performClick()
-            assertTrue(pads().none { it.touchable() })
-            button(Control.HIDE).performClick()
-            assertTrue(pads().all { it.touchable() })
+            val eye = button(Control.HIDE)
+            fun checkState(visible: Boolean, interactive: Boolean) {
+                assertEquals(2, pads().size)
+                for (pad in pads()) {
+                    assertEquals(visible, pad.rootView.alpha > 0f)
+                    assertEquals(interactive, pad.touchable())
+                }
+                assertEquals(visible, button(Control.CLICK).alpha > 0f)
+                assertEquals(interactive, button(Control.CLICK).touchable())
+                assertTrue(eye.alpha > 0f && eye.touchable())
+            }
+            checkState(visible = true, interactive = true)
+            assertTrue(eye.performClick())
+            checkState(visible = false, interactive = false)
+            assertTrue(eye.performLongClick())
+            checkState(visible = false, interactive = true)
+            assertTrue(eye.performLongClick())
+            checkState(visible = false, interactive = false)
+            assertTrue(eye.performClick())
+            checkState(visible = true, interactive = true)
         }
     }
 
