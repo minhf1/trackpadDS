@@ -2,17 +2,27 @@ package com.minxf1.ayn_thor_bottom_screen_power_tool
 
 import com.example.ayn_thor_bottom_screen_power_tool.R
 
+interface ButtonArt {
+    val label: String
+    val icon: Int
+}
+
+private object CropButton : ButtonArt {
+    override val label = "Crop mirror"
+    override val icon = android.R.drawable.ic_menu_crop
+}
+
 // Declaration order is also the settings menu order.
 enum class Control(
     val setting: Flag,
     val positionKey: String,
-    val label: String,
-    val icon: Int,
+    override val label: String,
+    override val icon: Int,
     private val slot: Int,
     val navigationGroup: Boolean = false,
     // False hides the control from settings; the service agent also skips it when creating buttons.
     val available: Boolean = true
-) {
+) : ButtonArt {
     NAVIGATION(Flag.SHOW_NAV_BUTTONS, "nav_toggle", "Floating navigation toggle button", android.R.drawable.ic_menu_manage, 6),
     BACK(Flag.SHOW_BACK_BTN, "nav_back", "Back button", R.drawable.ic_back, 0, navigationGroup = true),
     HOME(Flag.SHOW_HOME_BTN, "nav_home", "Home button", R.drawable.ic_home, 1, navigationGroup = true),
@@ -41,10 +51,11 @@ enum class Control(
     }
 }
 
-enum class MirrorControl(val setting: Flag, val positionKey: String, val control: Control, val slot: Int) {
+enum class MirrorControl(val setting: Flag, val positionKey: String, val control: ButtonArt, val slot: Int) {
     EXIT(Flag.MIRROR_SHOW_TOGGLE, "mirror_toggle", Control.MIRROR, 0),
     RECENTS(Flag.MIRROR_SHOW_RECENTS, "mirror_recents", Control.RECENTS, 3),
     BACK(Flag.MIRROR_SHOW_BACK, "mirror_back", Control.BACK, 1),
     HOME(Flag.MIRROR_SHOW_HOME, "mirror_home", Control.HOME, 2),
-    DRAG(Flag.MIRROR_SHOW_DRAG, "mirror_drag", Control.DRAG, 4)
+    DRAG(Flag.MIRROR_SHOW_DRAG, "mirror_drag", Control.DRAG, 4),
+    CROP(Flag.MIRROR_SHOW_CROP, "mirror_crop", CropButton, 5)
 }

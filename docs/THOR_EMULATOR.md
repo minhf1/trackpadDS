@@ -31,7 +31,7 @@ Use `device --mirror` for all ordinary physical checks plus mirror coverage. End
 
 1. Let the test dismiss the first TrackPadDS recording prompt. It checks that denial preserves the overlay state.
 2. On the second prompt, tap **Start now** within two minutes. Leave the app in front until the run ends. The test never presses the physical approval button.
-3. The test samples the lower mirror surface with PixelCopy while the upper app shows red, green and blue in sequence. Then it forwards a tap to expand Buttons, exits mirror mode and checks that the virtual display disappears and both pads return.
+3. The test samples the lower mirror surface with PixelCopy while the upper app shows red, green and blue in sequence. It checks crop selection, mapped taps and swipes, Cancel, Fit to screen and Reset. Then it forwards a tap to expand Buttons, exits mirror mode and checks that the virtual display disappears and both pads return.
 
 The emulator runs this flow with automatic consent. The color samples detect a stalled image during the check without saving frames. They do not measure panel refresh rate or rule out later freezes. Re-entry after a completed exit is a separate capture session.
 

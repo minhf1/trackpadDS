@@ -27,6 +27,7 @@ enum class Flag(val key: String, val default: Boolean) {
     LIGHT_OFF_PRIMARY_BUTTON("light_off_primary_button", true),
     LIGHT_OVERLAY_ENABLED("light_overlay_enabled", false),
     MIRROR_RENDER_CLICK("mirror_render_click", true),
+    MIRROR_SHOW_CROP("mirror_show_crop", true),
     MIRROR_SHOW_BACK("mirror_show_back", false),
     MIRROR_SHOW_DRAG("mirror_show_drag", true),
     MIRROR_SHOW_HOME("mirror_show_home", false),

@@ -1,0 +1,7 @@
+<resources>
+    <string name="crop_fit">Fit to screen</string>
+    <string name="crop_reset">Reset</string>
+    <string name="crop_apply">Apply</string>
+    <string name="crop_cancel">Cancel</string>
+    <string name="crop_help">Drag to select • Move inside the box • Resize at corners</string>
+</resources>

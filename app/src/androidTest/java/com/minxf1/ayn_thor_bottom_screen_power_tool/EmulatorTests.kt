@@ -621,6 +621,7 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
                 displays.displays.any { it.name == "mirror_primary" }
         }
         verifyLiveFrames(enduranceSeconds)
+        verifyMirrorCrop()
         activity!!.onActivity { currentActivity ->
             val surface = views(lower.displayId).filterIsInstance<SurfaceView>().single()
             val header = views(0).filterIsInstance<TextView>().single { it.text == "Buttons" && it.isShown }
@@ -651,6 +652,99 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
         await("exit removes virtual display and restores both pads") {
             displays.displays.none { it.name == "mirror_primary" } &&
                 PointerService.instance?.mirrorSession == null && pads().size == 2
+        }
+    }
+
+    private fun verifyMirrorCrop() {
+        val scenario = checkNotNull(activity)
+        lateinit var target: View
+        val taps = java.util.concurrent.CopyOnWriteArrayList<Pair<Float, Float>>()
+        val moves = java.util.concurrent.CopyOnWriteArrayList<Pair<Float, Float>>()
+        scenario.onActivity { owner ->
+            target = View(owner).apply {
+                setOnTouchListener { _, e ->
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) taps.add(e.rawX to e.rawY)
+                    if (e.actionMasked == MotionEvent.ACTION_MOVE) moves.add(e.rawX to e.rawY)
+                    true
+                }
+            }
+            owner.findViewById<FrameLayout>(android.R.id.content).addView(target)
+        }
+        fun surface() = views(lower.displayId).filterIsInstance<SurfaceView>().single()
+        fun cropButton() = views(lower.displayId).filterIsInstance<android.widget.ImageButton>()
+            .single { it.contentDescription == MirrorControl.CROP.control.label }
+        fun panel() = views(lower.displayId).filterIsInstance<MirrorCropEditor>().singleOrNull()
+        val input = "input -d ${lower.displayId}"
+        fun send(command: String) {
+            if (physical) ui {
+                check(surface().isShown && surface().display.displayId == lower.displayId &&
+                    surface().windowVisibility == View.VISIBLE && target.isShown &&
+                    target.windowVisibility == View.VISIBLE && PointerService.instance?.mirrorSession?.ready == true) {
+                    "The isolated mirror and test target must remain visible"
+                }
+            }
+            mirrorShell("$input $command")
+        }
+        fun open() {
+            val center = ui {
+                val button = cropButton()
+                val pos = IntArray(2)
+                button.getLocationOnScreen(pos)
+                "${pos[0] + button.width / 2} ${pos[1] + button.height / 2}"
+            }
+            send("tap $center")
+            await("full frame for editing") { panel()?.width != null && panel()!!.width > 0 &&
+                surface().scaleX <= 1.001f && !surface().isLayoutRequested }
+        }
+        fun action(text: String) {
+            ui {
+                val button = views(lower.displayId).filterIsInstance<android.widget.Button>().single { it.text == text }
+                assertTrue(button.performClick())
+            }
+        }
+        fun point(x: Float, y: Float): String = ui {
+            val viewport = surface().parent as View
+            val pos = IntArray(2)
+            viewport.getLocationOnScreen(pos)
+            "${(pos[0]+viewport.width*x).toInt()} ${(pos[1]+viewport.height*y).toInt()}"
+        }
+        try {
+            open()
+            send("swipe ${point(.1f,.2f)} ${point(.6f,.8f)} 350")
+            assertTrue("Selecting a crop must not touch the source app", taps.isEmpty())
+            action("Apply")
+            await("off-center crop locked") { panel() == null && cropButton().isSelected &&
+                surface().scaleX > 1.4f && !surface().isLayoutRequested }
+            send("tap ${point(.5f,.5f)}")
+            await("crop center delivered") { taps.isNotEmpty() }
+            val bounds = target.context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            assertEquals(bounds.width() * .35f, taps.single().first, 8f)
+            assertEquals(bounds.height() * .5f, taps.single().second, 8f)
+            send("swipe ${point(.3f,.4f)} ${point(.7f,.6f)} 550")
+            await("cropped swipe reaches upper display") {
+                taps.size >= 2 && moves.any { it.first > bounds.width() * .41f }
+            }
+            assertEquals(bounds.width() * .25f, taps[1].first, 8f)
+            assertEquals(bounds.height() * .44f, taps[1].second, 8f)
+            assertTrue(moves.all { it.first in bounds.width() * .24f..bounds.width() * .46f })
+            open()
+            action("Cancel")
+            await("cancel restores crop") { cropButton().isSelected && surface().scaleX > 1.4f }
+            open()
+            ui { views(lower.displayId).filterIsInstance<android.widget.CheckBox>().single().performClick() }
+            action("Apply")
+            await("fit fills both dimensions") {
+                val viewport = surface().parent as View
+                val root = viewport.parent as View
+                viewport.width == root.width && viewport.height == root.height
+            }
+            open()
+            action("Reset")
+            await("original mirror restored") { !cropButton().isSelected && surface().scaleX == 1f &&
+                !surface().isLayoutRequested && !context.getSharedPreferences(Stores.MIRROR, android.content.Context.MODE_PRIVATE)
+                    .contains(MirrorConstants.Prefs.REGION) }
+        } finally {
+            scenario.onActivity { (target.parent as? android.view.ViewGroup)?.removeView(target) }
         }
     }
 
