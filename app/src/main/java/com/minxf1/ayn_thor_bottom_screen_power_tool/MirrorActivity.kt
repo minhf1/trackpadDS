@@ -3,6 +3,7 @@ package com.minxf1.ayn_thor_bottom_screen_power_tool
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.app.Activity
+import kotlin.math.roundToInt
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.RectF
@@ -28,7 +29,13 @@ class MirrorActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var castContainer: FrameLayout
     private lateinit var surfaceView: SurfaceView
-    private var crop = MirrorCrop.FULL
+    private var tiles = MirrorTile.DEFAULT
+    private var arrangement: MirrorArrangement? = null
+    private var mosaic: MirrorMosaic? = null
+    private var board: MirrorBoard? = null
+    private var gestureTile: PlacedTile? = null
+    private val editing get() = editor != null || arrangement != null
+    private val crop get() = tiles.first().source
     private var editor: MirrorCropEditor? = null
     private val displayedCrop get() = if (editor == null) crop else MirrorCrop.FULL
     private var capture: MirrorSession? = null
@@ -69,7 +76,7 @@ class MirrorActivity : Activity() {
         session.onClosed = { finish() }
         // Back dismisses a pending selection before leaving the mirror.
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-            if (editor != null) finishCrop(null) else finish()
+            if (editor != null) editor?.cancel() else if (arrangement != null) finishLayout(null) else finish()
         }
         // Shut down safely if the secondary display disappears.
         val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
@@ -104,7 +111,7 @@ class MirrorActivity : Activity() {
         // Cast container draws a border around the mirrored content.
         if (uiPrefs[Flag.MIRROR_SHOW_CROP]) {
             val stored = getSharedPreferences(Stores.MIRROR, MODE_PRIVATE).all[MirrorConstants.Prefs.REGION]
-            crop = MirrorCrop.restore(stored as? String)
+            tiles = MirrorTile.restore(stored as? String)
         }
         castContainer = FrameLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
@@ -126,98 +133,7 @@ class MirrorActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setOnTouchListener { _, event ->
-                if (editor != null) return@setOnTouchListener true
-                if (!session.ready || primaryW <= 0 || primaryH <= 0) return@setOnTouchListener false
-                if (event.actionMasked != MotionEvent.ACTION_DOWN && !forwarding) return@setOnTouchListener false
-                // Convert screen touch to mirrored content coordinates.
-                val castRect = getCastRect(castContainer)
-                val mapped = MirrorTouchMapper.map(
-                    event.rawX, event.rawY,
-                    MirrorCastRect(castRect.left, castRect.top, castRect.width(), castRect.height()),
-                    primaryW, primaryH, crop
-                )
-                if (crop != MirrorCrop.FULL && event.actionMasked == MotionEvent.ACTION_DOWN &&
-                    (mapped.outsideX || mapped.outsideY)
-                ) {
-                    return@setOnTouchListener false
-                }
-                var x = mapped.x
-                var y = mapped.y
-                val slop = ViewConfiguration.get(this@MirrorActivity).scaledTouchSlop.toFloat()
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        forwarding = true
-                        // Lock to edge when touch starts outside the cast area (mapped x/y are already clamped).
-                        lockEdgeX = mapped.outsideX
-                        lockEdgeY = mapped.outsideY
-                        if (lockEdgeX) lockedX = x
-                        if (lockEdgeY) lockedY = y
-                        if (lockEdgeX) x = lockedX
-                        if (lockEdgeY) y = lockedY
-                        mirrorDownX = x
-                        mirrorDownY = y
-                        mirrorDownTimeMs = event.eventTime
-                        mirrorMoved = false
-                        // Begin mirrored touch stream.
-                        PointerAccessibilityService.instance?.touchHoldDown(x, y)
-                        if (mirrorRenderClick) {
-                            PointerService.instance?.updateMirrorTouch(x, y, true)
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (lockEdgeX) x = lockedX
-                        if (lockEdgeY) y = lockedY
-                        if (!mirrorMoved) {
-                            val dx = x - mirrorDownX
-                            val dy = y - mirrorDownY
-                            if ((dx * dx + dy * dy) > (slop * slop)) {
-                                mirrorMoved = true
-                            }
-                        }
-                        // Continue mirrored touch stream.
-                        PointerAccessibilityService.instance?.touchHoldMove(x, y)
-                        if (mirrorRenderClick) {
-                            PointerService.instance?.updateMirrorTouch(x, y, true)
-                        }
-                        true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (lockEdgeX) x = lockedX
-                        if (lockEdgeY) y = lockedY
-                        // End mirrored touch stream.
-                        PointerAccessibilityService.instance?.touchHoldUp(x, y)
-                        if (mirrorRenderClick) {
-                            PointerService.instance?.updateMirrorTouch(x, y, false)
-                            val durationMs = event.eventTime - mirrorDownTimeMs
-                            val isTap = !mirrorMoved &&
-                                durationMs <= ViewConfiguration.getTapTimeout()
-                            if (isTap) {
-                                PointerService.instance?.showMirrorClickRingAt(x, y)
-                            }
-                        }
-                        forwarding = false
-                        lockEdgeX = false
-                        lockEdgeY = false
-                        mirrorMoved = false
-                        true
-                    }
-                    MotionEvent.ACTION_CANCEL -> {
-                        // Cancel mirrored touch stream.
-                        PointerAccessibilityService.instance?.touchHoldCancel()
-                        if (mirrorRenderClick) {
-                            PointerService.instance?.updateMirrorTouch(x, y, false)
-                        }
-                        forwarding = false
-                        lockEdgeX = false
-                        lockEdgeY = false
-                        mirrorMoved = false
-                        true
-                    }
-                    else -> false
-                }
-            }
+            setOnTouchListener { _, event -> forward(event) }
         }
 
         castContainer.addView(surfaceView)
@@ -251,7 +167,7 @@ class MirrorActivity : Activity() {
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             // surfaceCreated.
             override fun surfaceCreated(holder: SurfaceHolder) {
-                session.attach(holder.surface)
+                if (mosaic == null) session.attach(holder.surface)
             }
             // surfaceChanged.
             override fun surfaceChanged(
@@ -280,7 +196,7 @@ class MirrorActivity : Activity() {
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Use the registered back callback")
     override fun onBackPressed() {
-        if (editor != null) finishCrop(null) else finish()
+        if (editor != null) editor?.cancel() else if (arrangement != null) finishLayout(null) else finish()
     }
 
     override fun onDestroy() {
@@ -398,35 +314,194 @@ class MirrorActivity : Activity() {
         }
     }
 
+    private fun forward(event: MotionEvent): Boolean {
+        if (editing) return true
+        if (capture?.ready != true || primaryW <= 0 || primaryH <= 0) return false
+        if (event.actionMasked != MotionEvent.ACTION_DOWN && !forwarding) return false
+        // Convert screen touch to mirrored content coordinates.
+        val castRect = getCastRect(castContainer)
+        val layout = board
+        val mapped = if (layout != null) {
+            val x = event.rawX - castRect.left
+            val y = event.rawY - castRect.top
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                gestureTile = layout.hit(tiles, x, y)
+            }
+            val tile = gestureTile ?: return false
+            tile.map(x, y, primaryW, primaryH)
+        } else {
+            MirrorTouchMapper.map(
+                event.rawX, event.rawY,
+                MirrorCastRect(castRect.left, castRect.top, castRect.width(), castRect.height()),
+                primaryW, primaryH, crop
+            )
+        }
+        var x = mapped.x
+        var y = mapped.y
+        val slop = ViewConfiguration.get(this@MirrorActivity).scaledTouchSlop.toFloat()
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                forwarding = true
+                // Lock to edge when touch starts outside the cast area (mapped x/y are already clamped).
+                lockEdgeX = mapped.outsideX
+                lockEdgeY = mapped.outsideY
+                if (lockEdgeX) lockedX = x
+                if (lockEdgeY) lockedY = y
+                if (lockEdgeX) x = lockedX
+                if (lockEdgeY) y = lockedY
+                mirrorDownX = x
+                mirrorDownY = y
+                mirrorDownTimeMs = event.eventTime
+                mirrorMoved = false
+                // Begin mirrored touch stream.
+                PointerAccessibilityService.instance?.touchHoldDown(x, y)
+                if (mirrorRenderClick) {
+                    PointerService.instance?.updateMirrorTouch(x, y, true)
+                }
+                true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (lockEdgeX) x = lockedX
+                if (lockEdgeY) y = lockedY
+                if (!mirrorMoved) {
+                    val dx = x - mirrorDownX
+                    val dy = y - mirrorDownY
+                    if ((dx * dx + dy * dy) > (slop * slop)) {
+                        mirrorMoved = true
+                    }
+                }
+                // Continue mirrored touch stream.
+                PointerAccessibilityService.instance?.touchHoldMove(x, y)
+                if (mirrorRenderClick) {
+                    PointerService.instance?.updateMirrorTouch(x, y, true)
+                }
+                true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (lockEdgeX) x = lockedX
+                if (lockEdgeY) y = lockedY
+                // End mirrored touch stream.
+                PointerAccessibilityService.instance?.touchHoldUp(x, y)
+                if (mirrorRenderClick) {
+                    PointerService.instance?.updateMirrorTouch(x, y, false)
+                    val durationMs = event.eventTime - mirrorDownTimeMs
+                    val isTap = !mirrorMoved &&
+                        durationMs <= ViewConfiguration.getTapTimeout()
+                    if (isTap) {
+                        PointerService.instance?.showMirrorClickRingAt(x, y)
+                    }
+                }
+                forwarding = false
+                lockEdgeX = false
+                lockEdgeY = false
+                mirrorMoved = false
+                true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                // Cancel mirrored touch stream.
+                PointerAccessibilityService.instance?.touchHoldCancel()
+                if (mirrorRenderClick) {
+                    PointerService.instance?.updateMirrorTouch(x, y, false)
+                }
+                forwarding = false
+                lockEdgeX = false
+                lockEdgeY = false
+                mirrorMoved = false
+                true
+            }
+            else -> false
+        }
+    }
+
     private fun openCrop() {
-        if (editor != null || primaryW <= 0 || primaryH <= 0) return
+        if (editing || primaryW <= 0 || primaryH <= 0) return
         PointerAccessibilityService.instance?.touchHoldCancel()
         forwarding = false
         PointerService.instance?.updateMirrorTouch(0f, 0f, false)
         mirrorButtons.values.forEach { it.visibility = View.INVISIBLE }
-        editor = MirrorCropEditor(this, crop, primaryW, primaryH, ::finishCrop).also { root.addView(it) }
+        val draft = tiles.toMutableList()
+        if (tiles == MirrorTile.DEFAULT) selectCrop(mutableListOf(), false) else arrange(draft)
+    }
+
+    private fun selectCrop(draft: MutableList<MirrorTile>, replace: Boolean) {
+        arrangement?.let(root::removeView)
+        arrangement = null
+        val initial = if (replace) draft.last().source else MirrorCrop.FULL
+        editor = MirrorCropEditor(this, initial, primaryW, primaryH) { selection ->
+            if (selection != null) {
+                if (replace) {
+                    draft[draft.lastIndex] = draft.last().copy(source = selection)
+                } else {
+                    draft.add(MirrorTile(selection, scale = if (draft.isEmpty()) 1f else .5f))
+                }
+            }
+            if (draft.isEmpty()) finishLayout(null) else arrange(draft)
+        }.also { root.addView(it) }
         updateCastLayout()
     }
 
-    private fun finishCrop(selected: MirrorCrop?) {
-        val panel = editor ?: return
+    private fun arrange(draft: MutableList<MirrorTile>) {
+        editor?.let(root::removeView)
+        editor = null
+        arrangement = MirrorArrangement(this, draft, ::redrawTiles,
+            { replace -> selectCrop(draft, replace) }, ::finishLayout).also { root.addView(it) }
+        updateCastLayout()
+    }
+
+    private fun finishLayout(selected: List<MirrorTile>?) {
         if (selected != null) {
-            crop = selected
+            tiles = selected
             getSharedPreferences(Stores.MIRROR, MODE_PRIVATE).edit {
-                if (selected == MirrorCrop.FULL) remove(MirrorConstants.Prefs.REGION)
-                else putString(MirrorConstants.Prefs.REGION, selected.encode())
+                if (tiles == MirrorTile.DEFAULT) remove(MirrorConstants.Prefs.REGION)
+                else putString(MirrorConstants.Prefs.REGION, MirrorTile.encode(tiles))
             }
         }
-        root.removeView(panel)
+        editor?.let(root::removeView)
+        arrangement?.let(root::removeView)
         editor = null
+        arrangement = null
         updateCastLayout()
         mirrorButtons.values.forEach { it.visibility = View.VISIBLE }
         updateCropAppearance()
     }
 
+    private fun redrawTiles() {
+        val space = board ?: return
+        mosaic?.show((arrangement?.draft ?: tiles).map(space::place))
+    }
+
+    private fun showBoard(w: Int, h: Int) {
+        // Inset the placement preview so all four handles clear Back and Home gestures.
+        // Lock uses the full canvas and exactly the same normalized tile positions.
+        val toolbar = arrangement?.toolbarHeight ?: 0
+        val margin = if (arrangement != null) dp(40) else 0
+        val available = (h - toolbar).coerceAtLeast(1)
+        val previewScale = minOf((w - 2f * margin) / w, (available - 2f * margin) / h).coerceIn(.1f, 1f)
+        val vw = (w * previewScale).roundToInt().coerceAtLeast(1)
+        val vh = (h * previewScale).roundToInt().coerceAtLeast(1)
+        val x = (w - vw) / 2
+        val y = (available - vh) / 2
+        val space = MirrorBoard(vw, vh, primaryW, primaryH)
+        board = space
+        castContainer.layoutParams = FrameLayout.LayoutParams(vw, vh, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = y
+        }
+        arrangement?.position(space, x, y)
+        if (mosaic == null) {
+            val session = capture ?: return
+            surfaceView.visibility = View.GONE
+            mosaic = MirrorMosaic(this, session, primaryW, primaryH).also { panel ->
+                panel.setOnTouchListener { _, event -> forward(event) }
+                castContainer.addView(panel, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+        }
+        redrawTiles()
+    }
+
     private fun updateCropAppearance() {
         val button = mirrorButtons[MirrorControl.CROP] ?: return
-        val active = crop != MirrorCrop.FULL
+        val active = tiles != MirrorTile.DEFAULT
         button.isSelected = active
         (button.background as? GradientDrawable)?.setColor(
             if (active) UiConstants.Colors.BUTTON_BG_ACTIVE else UiConstants.Colors.BUTTON_BG
@@ -439,6 +514,15 @@ class MirrorActivity : Activity() {
         val w = root.width
         val h = root.height
         if (w <= 0 || h <= 0 || primaryW <= 0 || primaryH <= 0) return
+        if (arrangement != null || (editor == null && (tiles.size > 1 || tiles.first().scale != 1f ||
+            tiles.first().cx != .5f || tiles.first().cy != .5f))) {
+            showBoard(w, h)
+            return
+        }
+        board = null
+        mosaic?.let(castContainer::removeView)
+        mosaic = null
+        surfaceView.visibility = View.VISIBLE
         val available = (h - (editor?.toolbarHeight ?: 0)).coerceAtLeast(1)
         val selected = displayedCrop
         val (vw, vh) = selected.fittedSize(w, available, primaryW, primaryH)

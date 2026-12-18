@@ -24,7 +24,7 @@ internal class MirrorCropEditor(
     current: MirrorCrop,
     private val sourceWidth: Int,
     private val sourceHeight: Int,
-    finish: (MirrorCrop?) -> Unit
+    private val finish: (MirrorCrop?) -> Unit
 ) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(n: Int) = (n * density).roundToInt()
@@ -39,6 +39,7 @@ internal class MirrorCropEditor(
 
     init {
         isClickable = true
+        isMotionEventSplittingEnabled = false
         addView(selection, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT).apply {
             bottomMargin = toolbarHeight
         })
@@ -58,9 +59,12 @@ internal class MirrorCropEditor(
                 setOnClickListener { onPress() }
             }, LinearLayout.LayoutParams(0, dp(52), 1f))
         }
-        action(R.string.crop_reset) { finish(MirrorCrop.FULL) }
+        action(R.string.crop_reset) {
+            fit.isChecked = false
+            selection.reset()
+        }
         action(R.string.crop_cancel) { finish(null) }
-        action(R.string.crop_apply) { finish(selection.region) }
+        action(R.string.crop_place) { finish(selection.region) }
         addView(actions, LayoutParams(LayoutParams.MATCH_PARENT, toolbarHeight, Gravity.BOTTOM))
         addView(TextView(context).apply {
             setText(R.string.crop_help)
@@ -71,6 +75,8 @@ internal class MirrorCropEditor(
             postDelayed({ visibility = GONE }, 3500)
         }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
     }
+
+    fun cancel() = finish(null)
 
     private fun updateAspect() {
         selection.aspect = if (fit.isChecked && width > 0 && height > 0)
@@ -105,6 +111,11 @@ internal class MirrorCropEditor(
                 if (value != null) region = region.constrained(value)
                 invalidate()
             }
+
+        fun reset() {
+            region = MirrorCrop.FULL
+            invalidate()
+        }
 
         private fun bounds() {
             box.set(image.left + region.left * image.width(), image.top + region.top * image.height(),

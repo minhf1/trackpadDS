@@ -49,11 +49,13 @@ internal data class MirrorCrop(val left: Float, val top: Float, val right: Float
         val FULL = MirrorCrop(0f, 0f, 1f, 1f)
         private const val MIN_SIDE = .05f
 
-        fun restore(value: String?): MirrorCrop {
-            val parts = value?.split(',') ?: return FULL
-            if (parts.size != 4) return FULL
-            val (l, t, r, b) = parts.map { it.toFloatOrNull()?.takeIf { n -> n in 0f..1f } ?: return FULL }
-            return if (min(r-l, b-t) >= MIN_SIDE) MirrorCrop(l,t,r,b) else FULL
+        fun restore(value: String?) = parse(value) ?: FULL
+
+        fun parse(value: String?): MirrorCrop? {
+            val parts = value?.split(',') ?: return null
+            if (parts.size != 4) return null
+            val (l, t, r, b) = parts.map { it.toFloatOrNull()?.takeIf { n -> n in 0f..1f } ?: return null }
+            return if (min(r-l, b-t) >= MIN_SIDE) MirrorCrop(l,t,r,b) else null
         }
 
         fun fitRatio(w: Int, h: Int, sourceW: Int, sourceH: Int) =
