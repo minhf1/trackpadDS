@@ -600,6 +600,13 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
     }
 
     private fun verifyMirrorSteps(enduranceSeconds: Int) {
+        if (!physical) {
+            val settings = prefs.edit().putBoolean(Flag.MIRROR_RENDER_CLICK.key, true)
+            for (control in MirrorControl.entries) {
+                settings.putBoolean(control.setting.key, control != MirrorControl.EXIT)
+            }
+            assertTrue(settings.commit())
+        }
         start()
         ui {
             button(Control.LIGHT).performClick()
@@ -620,7 +627,22 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
             PointerService.instance?.mirrorSession?.ready == true && pads().isEmpty() &&
                 displays.displays.any { it.name == "mirror_primary" }
         }
+        if (!physical) {
+            ui { verifyMirrorControls() }
+            await("mirror edit mode enabled") { mirrorEditing() }
+            ui { verifyMirrorControlsWhileEditing() }
+            await("mirror edit mode disabled") { !mirrorEditing() }
+        }
         verifyLiveFrames(enduranceSeconds)
+        if (!physical) {
+            // Window roots enter WindowInspector after a layout pass. Create the passive windows
+            // before the tap so we can inspect the indicator during its short visible interval.
+            ui { checkNotNull(PointerService.instance).updateMirrorTouch(0f, 0f, active = false) }
+            await("mirror feedback windows attached and idle") {
+                val feedback = applicationOverlays(Display.DEFAULT_DISPLAY)
+                feedback.size == 2 && feedback.all { it.alpha == 0f }
+            }
+        }
         activity!!.onActivity { currentActivity ->
             val surface = views(lower.displayId).filterIsInstance<SurfaceView>().single()
             val header = views(0).filterIsInstance<TextView>().single { it.text == "Buttons" && it.isShown }
@@ -641,17 +663,113 @@ abstract class MirrorTests(private val mirrorProfile: String) : OverlayTests(mir
                 val event = MotionEvent.obtain(time, SystemClock.uptimeMillis(), action,
                     location[0] + surface.width / 2f, location[1] + y, 0)
                 event.offsetLocation(-location[0].toFloat(), -location[1].toFloat())
-                try { surface.dispatchTouchEvent(event) } finally { event.recycle() }
+                try {
+                    val consumed = surface.dispatchTouchEvent(event)
+                    if (!physical) assertTrue("Mirror surface consumed action $action", consumed)
+                    if (!physical && action == MotionEvent.ACTION_DOWN) verifyMirrorFeedback()
+                } finally {
+                    event.recycle()
+                }
             }
         }
         await("mirrored tap expands Buttons") {
             buttonsExpanded()
         }
-        ui { button(Control.MIRROR).performClick() }
+        ui {
+            if (physical) button(Control.MIRROR).performClick()
+            else tapMirrorButton(MirrorControl.DRAG)
+        }
+        if (!physical) {
+            await("mirror edit mode re-enabled") { mirrorEditing() }
+            ui { tapMirrorButton(MirrorControl.EXIT) }
+        }
         await("exit removes virtual display and restores both pads") {
             displays.displays.none { it.name == "mirror_primary" } &&
                 PointerService.instance?.mirrorSession == null && pads().size == 2
         }
+    }
+
+    private fun mirrorEditing(): Boolean =
+        context.getSharedPreferences(Stores.MIRROR, android.content.Context.MODE_PRIVATE)
+            .getBoolean(MirrorConstants.Prefs.DRAG_ENABLED, false)
+
+    private fun applicationOverlays(displayId: Int) = views(displayId).filter {
+        it.rootView === it &&
+            (it.layoutParams as? WindowManager.LayoutParams)?.type ==
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    }.toList()
+
+    private fun verifyMirrorControls() {
+        assertTrue("Lower floating windows detached", applicationOverlays(lower.displayId).isEmpty())
+        assertTrue("Upper cursor windows detached", applicationOverlays(Display.DEFAULT_DISPLAY).isEmpty())
+        val surface = views(lower.displayId).filterIsInstance<SurfaceView>().single()
+        assertTrue("Mirror surface attached to a valid cast", surface.holder.surface.isValid)
+        assertMirrorInputView("Mirror surface", surface)
+        assertFalse(surface.isClickable)
+        assertFalse(surface.hasOnClickListeners())
+        val buttons = views(lower.displayId).filterIsInstance<ImageButton>()
+            .filter { it.rootView === surface.rootView }.toList()
+        assertEquals(MirrorControl.entries.map { it.control.label }.sorted(),
+            buttons.map { it.contentDescription.toString() }.sorted())
+        for (control in MirrorControl.entries) {
+            val view = button(control.control)
+            assertMirrorInputView(control.name, view)
+            assertTrue("${control.name} clickable", view.isClickable)
+            assertTrue("${control.name} has a click listener", view.hasOnClickListeners())
+        }
+        tapMirrorButton(MirrorControl.DRAG)
+    }
+
+    private fun verifyMirrorControlsWhileEditing() {
+        for (control in listOf(MirrorControl.BACK, MirrorControl.HOME, MirrorControl.RECENTS)) {
+            val view = button(control.control)
+            assertMirrorInputView(control.name, view)
+            assertTrue("${control.name} keeps its click listener", view.isClickable && view.hasOnClickListeners())
+            tapMirrorButton(control)
+            assertFalse("${control.name} edit press consumed by drag handler", view.isPressed)
+        }
+        tapMirrorButton(MirrorControl.DRAG)
+        assertFalse("Editing toggle remains tappable", mirrorEditing())
+    }
+
+    private fun assertMirrorInputView(label: String, view: View) {
+        assertTrue("$label visible", view.isShown && view.alpha > 0f && view.getGlobalVisibleRect(Rect()))
+        assertTrue("$label enabled", view.isEnabled)
+        val params = view.rootView.layoutParams as WindowManager.LayoutParams
+        assertEquals("$label window receives touch", 0,
+            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+    }
+
+    private fun tapMirrorButton(control: MirrorControl) {
+        val view = button(control.control)
+        val downTime = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                view.width / 2f, view.height / 2f, 0)
+            try {
+                assertTrue("${control.name} consumes action $action", view.dispatchTouchEvent(event))
+                if (action == MotionEvent.ACTION_DOWN && mirrorEditing()) {
+                    assertFalse("${control.name} press goes through edit drag listener", view.isPressed)
+                }
+            } finally {
+                event.recycle()
+            }
+        }
+    }
+
+    private fun verifyMirrorFeedback() {
+        val overlays = applicationOverlays(Display.DEFAULT_DISPLAY)
+        assertEquals("Touch indicator and click ring windows", 2, overlays.size)
+        assertEquals("Only the touch indicator is visible on down", 1,
+            overlays.count { it.isShown && it.alpha > 0f })
+        for (view in overlays) {
+            val params = view.layoutParams as WindowManager.LayoutParams
+            assertTrue("Feedback window is non-touchable",
+                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+            assertFalse(view.isClickable)
+            assertFalse(view.hasOnClickListeners())
+        }
+        assertTrue("Lower floating windows stay detached", applicationOverlays(lower.displayId).isEmpty())
     }
 
     private fun buttonsExpanded() =

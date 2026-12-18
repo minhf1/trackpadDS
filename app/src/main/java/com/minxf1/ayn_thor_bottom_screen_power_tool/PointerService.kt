@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.media.projection.MediaProjectionManager
 import android.os.IBinder
 import android.os.Build
@@ -828,8 +829,13 @@ class PointerService : Service() {
         val wm = padWm ?: return
         val buttonAlpha = uiPrefs[IntSetting.BUTTON_OPACITY] * 255 / 100
         val padAlpha = if (policy.showPads) uiPrefs[IntSetting.TRACKPAD_OPACITY] / 100f else 0f
+        val limits = passThroughOpacityLimits(buttonAlpha, padAlpha)
         for ((control, window) in buttons) {
             val (view, lp) = window
+            val touchable = policy.buttonTouchable(control)
+            val windowAlpha = if (touchable) 1f else minOf(buttonAlpha / 255f, limits[view] ?: 0f)
+            // In pass-through, the window already applies the button's opacity to the whole view.
+            val drawableAlpha = if (touchable) buttonAlpha else 255
             val active = when (control) {
                 Control.DRAG -> policy.editing
                 Control.ALWAYS_SWIPE -> uiPrefs[Flag.ALWAYS_SWIPE_ENABLED]
@@ -843,19 +849,25 @@ class PointerService : Service() {
             }
             (view.background as GradientDrawable).apply {
                 setColor(color)
-                alpha = buttonAlpha
+                alpha = drawableAlpha
             }
-            view.imageAlpha = buttonAlpha
+            view.imageAlpha = drawableAlpha
             view.alpha = if (policy.buttonVisible(control)) 1f else 0f
             view.setImageResource(when {
                 control == Control.HIDE && policy.hidden -> R.drawable.ic_eye_closed
                 control == Control.LIGHT && !policy.blackout -> R.drawable.ic_light_bulb_off
                 else -> control.icon
             })
-            setTouchable(wm, view, lp, policy.buttonTouchable(control))
+            setWindowInput(wm, view, lp, touchable, windowAlpha)
         }
         for ((pad, window) in pads) {
-            renderPad(wm, window.view, window.layout, uiPrefs[pad.setting], padAlpha)
+            val (view, lp) = window
+            val enabled = uiPrefs[pad.setting]
+            val touchable = policy.padTouchable(enabled)
+            val windowAlpha = if (touchable) 1f else minOf(padAlpha, limits[view] ?: 0f)
+            view.visibility = if (enabled) View.VISIBLE else View.GONE
+            view.alpha = if (touchable) padAlpha else if (windowAlpha > 0f) 1f else 0f
+            setWindowInput(wm, view, lp, touchable, windowAlpha)
         }
         trackpadSurfaces.forEach {
             it.setTouchInputEnabled(policy.allowGestures)
@@ -873,19 +885,34 @@ class PointerService : Service() {
         updateLightPrimaryButtonVisibility()
     }
 
-    private fun renderPad(
-        wm: WindowManager, card: View, lp: WindowManager.LayoutParams, enabled: Boolean, alpha: Float
-    ) {
-        card.visibility = if (enabled) View.VISIBLE else View.GONE
-        card.alpha = alpha
-        setTouchable(wm, card, lp, policy.padTouchable(enabled))
+    private fun passThroughOpacityLimits(buttonAlpha: Int, padAlpha: Float): Map<View, Float> {
+        if (!policy.passThrough) return emptyMap()
+        val windows = buildList<OverlayWindow<out View>> {
+            for ((control, window) in buttons) {
+                if (buttonAlpha > 0 && window.view.parent != null &&
+                    policy.buttonVisible(control) && !policy.buttonTouchable(control)
+                ) add(window)
+            }
+            for ((pad, window) in pads) {
+                if (padAlpha > 0f && window.view.parent != null && uiPrefs[pad.setting]) add(window)
+            }
+        }
+        if (windows.isEmpty()) return emptyMap()
+        val maximum = getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
+        val limits = OverlayOpacity.limits(windows.map { (_, lp) ->
+            Box(lp.x, lp.y, lp.width, lp.height)
+        }, maximum)
+        return windows.map { it.view }.zip(limits).toMap()
     }
 
-    private fun setTouchable(wm: WindowManager, view: View, lp: WindowManager.LayoutParams, enabled: Boolean) {
+    private fun setWindowInput(
+        wm: WindowManager, view: View, lp: WindowManager.LayoutParams, touchable: Boolean, alpha: Float
+    ) {
         val mask = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        val flags = if (enabled) lp.flags and mask.inv() else lp.flags or mask
-        if (flags == lp.flags) return
+        val flags = if (touchable) lp.flags and mask.inv() else lp.flags or mask
+        if (flags == lp.flags && alpha == lp.alpha) return
         lp.flags = flags
+        lp.alpha = alpha
         safeUpdateViewLayout(wm, view, lp)
     }
 
@@ -1077,6 +1104,7 @@ class PointerService : Service() {
                 updateOverlayPosition(control.positionKey, window.view, window.layout, wm)
             }
         }
+        if (policy.passThrough) renderControls()
     }
 
     private fun updateOverlayPosition(
@@ -1155,7 +1183,7 @@ class PointerService : Service() {
         val metrics = view.resources.displayMetrics
         var corner: Corner? = null
         val drag = OverlayDrag(
-            enabled = { primary || policy.editing },
+            enabled = { primary || (policy.editing && !policy.passThrough) },
             tapWhileEditing = primary || allowTap,
             current = { Box(lp.x, lp.y, lp.width, lp.height) },
             preview = {
