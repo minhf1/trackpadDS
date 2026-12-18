@@ -55,7 +55,8 @@ enum class PrefRefresh {
         private val cursorKeys: Set<String> =
             (IntSetting.entries.filter {
                 it.key.startsWith("cursor_") && it != IntSetting.CURSOR_FADE_TIMEOUT_MS
-            }.map { it.key } + Flag.CURSOR_USE_POINTER_SHAPE.key).toSet()
+            }.map { it.key } +
+                listOf(Flag.CURSOR_USE_POINTER_SHAPE.key, CURSOR_ASSET_KEY, CURSOR_REVISION_KEY)).toSet()
 
         // Read live at the point of use, so changing them never needs a window refresh.
         private val liveKeys: Set<String> =

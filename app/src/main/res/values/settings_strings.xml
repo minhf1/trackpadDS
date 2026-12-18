@@ -51,7 +51,6 @@
     <string name="cursor_sensitivity">Cursor sensitivity</string>
     <string name="cursor_fade_delay">Cursor fade delay (ms)</string>
     <string name="cursor_opacity">Cursor opacity (%)</string>
-    <string name="cursor_pointer_shape">Use pointer cursor shape (off = circle)</string>
     <string name="cursor_color_red">Cursor color - Red</string>
     <string name="cursor_color_green">Cursor color - Green</string>
     <string name="cursor_color_blue">Cursor color - Blue</string>

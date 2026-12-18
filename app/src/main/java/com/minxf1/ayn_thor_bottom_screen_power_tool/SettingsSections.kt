@@ -1,5 +1,6 @@
 package com.minxf1.ayn_thor_bottom_screen_power_tool
 
+import android.content.Intent
 import android.widget.Button
 import android.widget.LinearLayout
 import com.example.ayn_thor_bottom_screen_power_tool.R
@@ -96,7 +97,13 @@ class SettingsSections(private val ui: SettingsUi) {
         items.addView(ui.floatSlider(R.string.cursor_sensitivity, FloatSetting.CURSOR_SENSITIVITY, android.R.drawable.ic_menu_mylocation))
         items.addView(ui.intSlider(R.string.cursor_fade_delay, IntSetting.CURSOR_FADE_TIMEOUT_MS, R.drawable.ic_cursor_fade_timeout))
         items.addView(ui.intSlider(R.string.cursor_opacity, IntSetting.CURSOR_OPACITY, R.drawable.ic_cursor_fade_timeout))
-        items.addView(ui.toggleRow(R.string.cursor_pointer_shape, Flag.CURSOR_USE_POINTER_SHAPE, android.R.drawable.ic_menu_compass))
+        items.addView(Button(activity).apply {
+            setText(R.string.cursor_style)
+            contentDescription = ui.string(R.string.cursor_style)
+            setOnClickListener {
+                activity.startActivity(Intent(activity, CursorEditorActivity::class.java))
+            }
+        })
         items.addView(ui.intSlider(R.string.cursor_color_red, IntSetting.CURSOR_COLOR_R, edit))
         items.addView(ui.intSlider(R.string.cursor_color_green, IntSetting.CURSOR_COLOR_G, edit))
         items.addView(ui.intSlider(R.string.cursor_color_blue, IntSetting.CURSOR_COLOR_B, edit))

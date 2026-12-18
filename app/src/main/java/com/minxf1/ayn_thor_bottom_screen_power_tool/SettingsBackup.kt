@@ -8,11 +8,18 @@ import org.json.JSONObject
 
 private const val SEED_VERSION = "defaults_version_applied"
 private const val LAYOUT_VERSION = "layout_version"
-private val metadata = setOf("overlay_running", "defaults_loaded", SEED_VERSION)
+private const val CURSOR_SECTION = "cursor_library"
+private const val MAX_BACKUP_BYTES = 12 * 1024 * 1024
+private val metadata = setOf("overlay_running", "defaults_loaded", SEED_VERSION, CURSOR_REVISION_KEY)
 private val stores = listOf(Stores.UI, Stores.POSITIONS, Stores.MIRROR, Stores.LEGACY_SIZES)
 
 internal fun preferenceValue(store: String, key: String, value: Any): Any {
     if (store == Stores.UI) {
+        if (key == CURSOR_ASSET_KEY) {
+            val id = value as? String ?: error("Invalid $key")
+            return if (CursorLibrary.validId(id)) id else ""
+        }
+        if (key == CURSOR_REVISION_KEY) return integer(key, value).coerceAtLeast(0)
         if (Flag.entries.any { it.key == key }) return value as? Boolean ?: error("Invalid $key")
         FloatSetting.entries.find { it.key == key }?.let {
             require(value.toString().toFloatOrNull()?.isFinite() == true) { "Invalid $key" }
@@ -84,6 +91,18 @@ class SettingsBackup(private val context: Context) {
             }
             root.put(store, values)
         }
+        val library = CursorLibrary(context)
+        val section = library.exportJson()
+        // Never export a selection the library cannot satisfy.
+        val ids = (0 until section.getJSONArray("entries").length())
+            .map { section.getJSONArray("entries").getJSONObject(it).getString("id") }.toSet()
+        root.getJSONObject(Stores.UI).let { ui ->
+            val selected = ui.optString(CURSOR_ASSET_KEY, "")
+            // Unset or explicitly built-in exports an explicit empty so restore overrides an active custom cursor.
+            if (selected.isEmpty()) ui.put(CURSOR_ASSET_KEY, "")
+            else if (selected !in ids) ui.remove(CURSOR_ASSET_KEY)
+        }
+        root.put(CURSOR_SECTION, section)
         checkNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use {
             it.write(root.toString(2))
         }
@@ -91,13 +110,26 @@ class SettingsBackup(private val context: Context) {
 
     fun restore(uri: Uri) {
         val stream = checkNotNull(context.contentResolver.openInputStream(uri))
-        merge(stream.bufferedReader().use { JSONObject(it.readText()) }, onlyMissing = false, migrateLegacy = true)
+        merge(JSONObject(readBounded(stream)), onlyMissing = false, migrateLegacy = true)
+    }
+
+    private fun readBounded(stream: java.io.InputStream): String = stream.use {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val n = it.read(buffer)
+            if (n < 0) break
+            require(out.size() + n <= MAX_BACKUP_BYTES) { "Backup is too large" }
+            out.write(buffer, 0, n)
+        }
+        out.toString(Charsets.UTF_8.name())
     }
 
     private fun merge(root: JSONObject, onlyMissing: Boolean, migrateLegacy: Boolean) {
         // Validate every supplied value before applying anything, including the layout version.
         val layoutVersion = if (root.has(LAYOUT_VERSION)) integer(LAYOUT_VERSION, root.get(LAYOUT_VERSION)) else null
-        val staged = stores.filter(root::has).map { store ->
+        val staged = linkedMapOf<String, LinkedHashMap<String, Any>>()
+        for (store in stores.filter(root::has)) {
             val section = root.getJSONObject(store)
             val prefs = prefs(store)
             val values = linkedMapOf<String, Any>()
@@ -105,17 +137,53 @@ class SettingsBackup(private val context: Context) {
                 if (key in metadata || (onlyMissing && prefs.contains(key))) continue
                 values[key] = preferenceValue(store, key, section.get(key))
             }
-            store to values
+            staged[store] = values
         }
-        require(staged.isNotEmpty()) { "No settings sections" }
+        val parsed = if (onlyMissing || !root.has(CURSOR_SECTION)) null
+        else CursorLibrary.parseBackup(root.getJSONObject(CURSOR_SECTION))
+        require(staged.isNotEmpty() || parsed != null) { "No settings sections" }
         if (migrateLegacy && LayoutMigration.needsMigration(layoutVersion)) {
             val target = targetPositions(bundledSeed())
-            staged.filter { it.first == Stores.POSITIONS }.forEach { (_, values) ->
-                values.putAll(LayoutMigration.fixes(values, target))
-            }
+            staged[Stores.POSITIONS]?.let { it.putAll(LayoutMigration.fixes(it, target)) }
         }
-        staged.forEach { (store, values) ->
-            prefs(store).edit { values.forEach { (key, value) -> putValue(key, value) } }
+        val library = CursorLibrary(context)
+        // Capacity is checked inside restore before any mutation.
+        val restored = parsed?.let { library.restore(it) }
+        try {
+            if (!onlyMissing) resolveCursorSelection(staged, library, restored)
+            staged.forEach { (store, values) ->
+                prefs(store).edit { values.forEach { (key, value) -> putValue(key, value) } }
+            }
+        } catch (t: Throwable) {
+            restored?.rollback()
+            throw t
+        }
+    }
+
+    /** Keeps the active cursor id valid, remapping collisions, and invalidates renderer caches. */
+    private fun resolveCursorSelection(
+        staged: MutableMap<String, LinkedHashMap<String, Any>>,
+        library: CursorLibrary,
+        restored: CursorRestore?
+    ) {
+        val ui = prefs(Stores.UI)
+        var changed = restored?.changed == true
+        val supplied = staged[Stores.UI]?.get(CURSOR_ASSET_KEY) as? String
+        if (supplied != null) {
+            val mapped = restored?.idMap?.get(supplied) ?: supplied
+            if (mapped.isEmpty() || library.contains(mapped)) staged.getValue(Stores.UI)[CURSOR_ASSET_KEY] = mapped
+            else staged.getValue(Stores.UI).remove(CURSOR_ASSET_KEY)
+            changed = true
+        }
+        val values = staged.getOrPut(Stores.UI) { linkedMapOf() }
+        val active = (values[CURSOR_ASSET_KEY] as? String) ?: ui.getString(CURSOR_ASSET_KEY, "").orEmpty()
+        if (active.isNotEmpty() && !library.contains(active)) {
+            values[CURSOR_ASSET_KEY] = ""
+            changed = true
+        }
+        if (changed) {
+            val current = ui.getInt(CURSOR_REVISION_KEY, 0)
+            values[CURSOR_REVISION_KEY] = if (current < 0 || current >= Int.MAX_VALUE - 1) 1 else current + 1
         }
     }
 
