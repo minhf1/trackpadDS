@@ -54,6 +54,14 @@ There are 2 ways you can get the app:
 - You can get the pre-built APK in Release section and side-load it to your devices.
 - You can build the app from source code using Android Studio.
 
+### Upgrading from V1.0.9
+Version 1.1.0 uses a new application ID, `com.minxf1.trackpadds`, so Android installs it beside V1.0.9 instead of updating it. The app label is unchanged. Migrate in this order:
+1. In V1.0.9, export your settings with backup.
+2. Disable the V1.0.9 accessibility service and stop its overlay.
+3. Install 1.1.0 and grant its permissions again (overlay, accessibility, notifications and, if you use Mirror mode, screen capture). Root swap stays off until you opt in again.
+4. Restore the exported backup in 1.1.0.
+5. Uninstall V1.0.9 only after the restore works.
+
 ## Known issues / to fix
 - The code is still mostly just a functional PoC, more refactoring is required.
 - Screen mirror mode does not work well with edge swipe-in

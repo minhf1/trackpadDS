@@ -13,9 +13,9 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = "com.example.ayn_thor_bottom_screen_power_tool.automation"
+APP = "com.minxf1.trackpadds.automation"
 TEST = f"{APP}.test"
-SOURCE = "com.minxf1.ayn_thor_bottom_screen_power_tool"
+SOURCE = "com.minxf1.trackpadds"
 RUNNER = f"{TEST}/androidx.test.runner.AndroidJUnitRunner"
 FIXTURE_PREFIX = "com.trackpadds.swapfixture"
 FIXTURES = (f"{FIXTURE_PREFIX}.alpha", f"{FIXTURE_PREFIX}.beta", f"{FIXTURE_PREFIX}.background")

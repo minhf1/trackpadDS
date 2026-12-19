@@ -8,17 +8,17 @@ val isolatedTests = providers.gradleProperty("isolatedTests").orNull == "true"
 if (isolatedTests) layout.buildDirectory.set(layout.projectDirectory.dir("build/automation"))
 
 android {
-    namespace = "com.example.ayn_thor_bottom_screen_power_tool"
+    namespace = "com.minxf1.trackpadds"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.example.ayn_thor_bottom_screen_power_tool"
+        applicationId = "com.minxf1.trackpadds"
         minSdk = 33
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.0.9"
+        versionCode = 11
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

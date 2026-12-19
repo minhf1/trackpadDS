@@ -1,0 +1,27 @@
+package com.minxf1.trackpadds
+
+object PointerConstants {
+    object Timing {
+        const val SCROLL_INDICATOR_WINDOW_MS = 300L
+        const val CURSOR_FADE_IN_MS = 120L
+        const val CURSOR_FADE_OUT_MS = 200L
+        const val MIRROR_TOUCH_HIDE_ACTIVE_MS = 150L
+        const val MIRROR_TOUCH_HIDE_INACTIVE_MS = 60L
+    }
+
+    object Sizes {
+        const val MIRROR_TOUCH_DP = 20f
+    }
+
+    object Alpha {
+        const val CURSOR = 1f
+        const val MIRROR_TOUCH = 0.8f
+    }
+
+    object Notification {
+        const val CHANNEL_ID = "pointer_fgs"
+        const val CHANNEL_NAME = "Pointer Service"
+        const val TITLE = "Trackpad running"
+        const val ID = 1
+    }
+}
