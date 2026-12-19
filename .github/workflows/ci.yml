@@ -64,8 +64,8 @@ jobs:
           python3 -I - <<'PY'
           import json, pathlib
           base = pathlib.Path("app/build/automation/outputs/apk")
-          for folder, package in (("debug", "com.example.ayn_thor_bottom_screen_power_tool.automation"),
-                                  ("androidTest/debug", "com.example.ayn_thor_bottom_screen_power_tool.automation.test")):
+          for folder, package in (("debug", "com.minxf1.trackpadds.automation"),
+                                  ("androidTest/debug", "com.minxf1.trackpadds.automation.test")):
               meta = json.loads((base / folder / "output-metadata.json").read_text(encoding="utf-8"))
               assert meta["applicationId"] == package, (folder, meta["applicationId"])
               assert len(meta["elements"]) == 1, folder
