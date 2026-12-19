@@ -41,7 +41,7 @@ internal class OverlayStateChecks(private val lowerViews: List<View>, private va
         disabledPads: Set<String> = emptySet(),
         removed: Set<Control> = emptySet(),
     ) {
-        val expectedControls = Control.entries.toSet() - Control.SWAP - removed -
+        val expectedControls = Control.entries.toSet() - removed -
             (if (navigation) emptySet() else navigationControls)
         val actualControls = lowerViews.filterIsInstance<ImageButton>().filter { it === it.rootView }
         assertEquals("$stage lower floating controls", expectedControls.map { it.label }.sorted(),
