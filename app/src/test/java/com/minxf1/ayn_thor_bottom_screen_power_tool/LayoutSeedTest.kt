@@ -103,8 +103,10 @@ class LayoutSeedTest {
         )
     }
 
-    @Test fun controlsHideFromSettingsAsIntended() {
-        assertFalse(Control.SWAP.available)
-        assertEquals(listOf(Control.SWAP), Control.entries.filterNot { it.available })
+    @Test fun swapIsListedInSettingsButOptIn() {
+        assertTrue(Control.entries.all { it.available })
+        assertEquals("Screen swap button", Control.SWAP.label)
+        assertFalse(Control.SWAP.setting.default)
+        assertEquals("nav_swap", Control.SWAP.positionKey)
     }
 }

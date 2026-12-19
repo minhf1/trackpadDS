@@ -31,7 +31,7 @@ enum class Control(
     DRAG(Flag.SHOW_DRAG_BTN, "nav_drag", "Drag toggle button", R.drawable.ic_drag, 5),
     STOP(Flag.SHOW_STOP_BTN, "nav_close", "Stop overlay button", android.R.drawable.ic_menu_close_clear_cancel, 4, navigationGroup = true),
     HIDE(Flag.SHOW_HIDE_BTN, "nav_hide", "Show/Hide toggle button", R.drawable.ic_eye_open, 7),
-    SWAP(Flag.SHOW_SWAP_BTN, "nav_swap", "Screen swap button - Experimental use at your own risk to be fixed in future", R.drawable.ic_swap, 8, available = false),
+    SWAP(Flag.SHOW_SWAP_BTN, "nav_swap", "Screen swap button", R.drawable.ic_swap, 8),
     ZOOM_IN(Flag.SHOW_ZOOM_IN_BTN, "nav_zoom_in", "Zoom-in button", R.drawable.ic_zoom_in, 9),
     ZOOM_OUT(Flag.SHOW_ZOOM_OUT_BTN, "nav_zoom_out", "Zoom-out button", R.drawable.ic_zoom_out, 10),
     LIGHT(Flag.SHOW_LIGHT_BTN, "nav_light", "Light overlay toggle button", R.drawable.ic_light_bulb, 11),

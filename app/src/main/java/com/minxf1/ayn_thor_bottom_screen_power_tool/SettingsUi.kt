@@ -195,6 +195,41 @@ class SettingsUi(val activity: Activity, val prefs: SharedPreferences) {
         return ToggleRow(row, toggle)
     }
 
+    /** A switch backed by [store] instead of the settings prefs, so it stays out of backup and import. */
+    fun storeSwitchRow(
+        @StringRes label: Int, @StringRes explanation: Int, @DrawableRes icon: Int,
+        store: SharedPreferences, key: String
+    ): LinearLayout {
+        val row = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            pad(UiConstants.Spacing.ROW_PADDING)
+            setBackgroundColor(UiConstants.Colors.SURFACE)
+        }
+        val toggle = Switch(activity).apply {
+            isChecked = store.getBoolean(key, false)
+            setOnCheckedChangeListener { _, checked -> store.edit { putBoolean(key, checked) } }
+        }
+        row.setOnClickListener { toggle.isChecked = !toggle.isChecked }
+        row.addView(iconView(icon, false, UiConstants.Sizes.ICON, UiConstants.Spacing.ICON_MARGIN))
+        row.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = fill()
+            addView(TextView(activity).apply {
+                textSize = UiConstants.Text.BODY
+                setText(label)
+                setTextColor(UiConstants.Colors.TEXT_PRIMARY)
+            })
+            addView(TextView(activity).apply {
+                textSize = UiConstants.Text.CAPTION
+                setText(explanation)
+                setTextColor(UiConstants.Colors.TEXT_SECONDARY)
+            })
+        })
+        row.addView(toggle)
+        row.addView(space(UiConstants.Spacing.ROW_END_GAP))
+        return row
+    }
+
     fun intSlider(@StringRes label: Int, setting: IntSetting, @DrawableRes icon: Int? = null, suffix: String = ""): LinearLayout {
         val start = setting.range.first
         val initial = prefs[setting]

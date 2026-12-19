@@ -2,13 +2,17 @@ package com.minxf1.ayn_thor_bottom_screen_power_tool
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityManager
+import android.app.ActivityOptions
+import android.content.Intent
 import android.graphics.Path
 import android.content.SharedPreferences
+import android.view.accessibility.AccessibilityWindowInfo
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 
-class PointerAccessibilityService : AccessibilityService() {
+class PointerAccessibilityService : AccessibilityService(), SwapHost {
 
     companion object {
         @Volatile var instance: PointerAccessibilityService? = null
@@ -83,6 +87,95 @@ class PointerAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         super.onDestroy()
+    }
+
+    /**
+     * Package of the front application window on [displayId], or null when it is missing or its
+     * root is unavailable. Only the root package name is read, and only when a swap asks for it.
+     */
+    override fun topAppPackage(displayId: Int): String? {
+        val front = windowsOnAllDisplays.get(displayId)
+            ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+        return front.root?.packageName?.toString()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun frontFocusDisplay(
+        all: android.util.SparseArray<List<AccessibilityWindowInfo>>?,
+        displayId: Int
+    ): InputFocusDisplay? {
+        return try {
+            val front = all?.get(displayId)
+                ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+            val pkg = front.root?.packageName?.toString()?.takeIf { it.isNotBlank() }
+            InputFocusDisplay(pkg, front.isFocused, front.isActive)
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    /**
+     * One observation: front app windows and input focus from a single windowsOnAllDisplays
+     * snapshot, plus the read-only screen_focus_lock flag.
+     */
+    override fun observeInputFocus(upperDisplayId: Int, lowerDisplayId: Int): InputFocusState {
+        val all = try { windowsOnAllDisplays } catch (_: RuntimeException) { null }
+        // Package name only, used solely to break a both-focused, both-active tie. Never throws.
+        val activeRoot = try {
+            rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
+        } catch (_: RuntimeException) {
+            null
+        }
+        return InputFocusResolver.resolve(
+            frontFocusDisplay(all, upperDisplayId),
+            frontFocusDisplay(all, lowerDisplayId),
+            ScreenFocusLock.read(this),
+            activeRoot
+        )
+    }
+
+    override fun isConnected(): Boolean = instance === this
+
+    /**
+     * One public-API foreground request: the standard launcher intent flags NEW_TASK and
+     * RESET_TASK_IF_NEEDED (0x10200000) on [displayId]. REORDER_TO_FRONT and SINGLE_TOP were not
+     * sufficient to bring the app forward. No clicks, no accessibility actions, no root.
+     * The accessibility cache is cleared afterwards so later window reads are not stale.
+     */
+    override fun requestForeground(pkg: String, displayId: Int): Boolean {
+        val intent = packageManager.getLaunchIntentForPackage(pkg)?.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        ) ?: return false
+        return try {
+            startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+            clearCache()
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    override fun homePackages(): Set<String> =
+        packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
+        ).map { it.activityInfo.packageName }.toSet()
+
+    private fun launcherIntent(pkg: String) =
+        packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    override fun canLaunchOnDisplay(pkg: String, displayId: Int): Boolean {
+        val intent = launcherIntent(pkg) ?: return false
+        return getSystemService(ActivityManager::class.java)?.isActivityStartAllowedOnDisplay(this, displayId, intent) == true
+    }
+
+    override fun launchOnDisplay(pkg: String, displayId: Int): Boolean {
+        val intent = launcherIntent(pkg) ?: return false
+        return try {
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+            startActivity(intent, options.toBundle())
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     fun clickAt(x: Float, y: Float) {

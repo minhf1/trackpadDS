@@ -1,5 +1,6 @@
 package com.minxf1.ayn_thor_bottom_screen_power_tool
 
+import android.content.Context
 import android.content.Intent
 import android.widget.Button
 import android.widget.LinearLayout
@@ -29,6 +30,12 @@ class SettingsSections(private val ui: SettingsUi) {
         )
         for (control in Control.entries.filter { it.available }) {
             items.addView(ui.toggleRow(control.label, control.setting, control.icon))
+            if (control == Control.SWAP) {
+                items.addView(ui.storeSwitchRow(
+                    R.string.swap_use_root_helper, R.string.swap_use_root_helper_explanation, R.drawable.ic_swap,
+                    activity.getSharedPreferences(SwapMode.STORE, Context.MODE_PRIVATE), SwapMode.KEY_ROOT_HELPER
+                ))
+            }
         }
         items.addView(ui.toggleRow(R.string.left_trackpad, Flag.SHOW_TRACKPAD_LEFT, R.drawable.trackpad_right, flip = true))
         items.addView(ui.toggleRow(R.string.right_trackpad, Flag.SHOW_TRACKPAD_RIGHT, R.drawable.trackpad_right))

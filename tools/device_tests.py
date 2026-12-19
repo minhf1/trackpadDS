@@ -17,6 +17,26 @@ APP = "com.example.ayn_thor_bottom_screen_power_tool.automation"
 TEST = f"{APP}.test"
 SOURCE = "com.minxf1.ayn_thor_bottom_screen_power_tool"
 RUNNER = f"{TEST}/androidx.test.runner.AndroidJUnitRunner"
+FIXTURE_PREFIX = "com.trackpadds.swapfixture"
+FIXTURES = (f"{FIXTURE_PREFIX}.alpha", f"{FIXTURE_PREFIX}.beta", f"{FIXTURE_PREFIX}.background")
+FIXTURE_MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
+    <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
+    <application android:label="Swap fixture" android:hasCode="false" android:allowBackup="false">
+        <activity
+            android:name="android.app.Activity"
+            android:exported="true"
+            android:resizeableActivity="true"
+            android:taskAffinity="{package}.task"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"""
 SUPPORT_CLASSES = ("LayoutMigrationTests", "CursorDecoderTests", "CursorLibraryTests", "CursorEditorTests", "CursorOverlayTests")
 
 
@@ -46,17 +66,87 @@ def find_adb():
     on_path = shutil.which("adb")
     if on_path:
         return on_path
+    for root in sdk_roots():
+        path = root / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
+        if path.is_file():
+            return str(path)
+    raise RunError("adb not found on PATH or in the configured Android SDK")
+
+
+def sdk_roots():
     roots = [os.environ.get(key) for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT")]
     properties = ROOT / "local.properties"
     if properties.is_file():
         match = re.search(r"^sdk\.dir\s*=\s*(.+)$", properties.read_text(encoding="utf-8"), re.M)
         if match:
             roots.append(re.sub(r"\\([\\ :])", r"\1", match[1].strip()))
-    for root in filter(None, roots):
-        path = Path(root) / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
-        if path.is_file():
-            return str(path)
-    raise RunError("adb not found on PATH or in the configured Android SDK")
+    return [Path(root) for root in roots if root]
+
+
+def java_env():
+    env = os.environ.copy()
+    if os.name == "nt" and not env.get("JAVA_HOME"):
+        jbr = Path(env.get("ProgramFiles", r"C:\Program Files")) / "Android" / "Android Studio" / "jbr"
+        if (jbr / "bin" / "java.exe").is_file():
+            env["JAVA_HOME"] = str(jbr)
+    return env
+
+
+def build_fixtures(log):
+    """Build three disposable plain launcher APKs (no HOME filter) from a generic manifest. No network, Gradle or device access."""
+    windows = os.name == "nt"
+    sdk = next((root for root in sdk_roots() if (root / "build-tools").is_dir()), None)
+    if not sdk:
+        raise RunError("Android SDK with build-tools not found (set ANDROID_HOME or local.properties)")
+    android_jar = sdk / "platforms" / "android-36" / "android.jar"
+    if not android_jar.is_file():
+        raise RunError("Missing platforms/android-36/android.jar in the Android SDK")
+
+    def version(path):
+        return tuple(int(part) if part.isdecimal() else 0 for part in re.split(r"[.\-]", path.name))
+
+    def tool(folder, name, suffix):
+        return folder / (name + (suffix if windows else ""))
+
+    candidates = sorted(
+        (tools for tools in (sdk / "build-tools").iterdir()
+         if tool(tools, "aapt2", ".exe").is_file() and tool(tools, "apksigner", ".bat").is_file()
+         and tool(tools, "zipalign", ".exe").is_file()),
+        key=version,
+    )
+    if not candidates:
+        raise RunError("No SDK build-tools directory has aapt2, zipalign and apksigner")
+    tools = candidates[-1]
+    aapt2, zipalign, apksigner = (
+        str(tool(tools, "aapt2", ".exe")), str(tool(tools, "zipalign", ".exe")), str(tool(tools, "apksigner", ".bat")))
+    keystore = Path(os.environ.get("ANDROID_USER_HOME") or Path.home() / ".android") / "debug.keystore"
+    if not keystore.is_file():
+        raise RunError("Android debug keystore not found. Build any debug app once to create it")
+    env = java_env()
+    output = ROOT / "app" / "build" / "automation" / "swap-fixtures"
+    output.mkdir(parents=True, exist_ok=True)
+    apks = []
+    for package in FIXTURES:
+        folder = output / package.rsplit(".", 1)[1]
+        folder.mkdir(parents=True, exist_ok=True)
+        manifest = folder / "AndroidManifest.xml"
+        manifest.write_text(FIXTURE_MANIFEST.format(package=package), encoding="utf-8")
+        unsigned, aligned, signed = (folder / name for name in ("unsigned.apk", "aligned.apk", "fixture.apk"))
+        run([aapt2, "link", "-I", str(android_jar), "--manifest", str(manifest),
+             "--min-sdk-version", "33", "--target-sdk-version", "33", "-o", str(unsigned)], log, env=env)
+        run([zipalign, "-f", "4", str(unsigned), str(aligned)], log, env=env)
+        run([apksigner, "sign", "--ks", str(keystore), "--ks-pass", "pass:android", "--key-pass", "pass:android",
+             "--ks-key-alias", "androiddebugkey", "--out", str(signed), str(aligned)], log, env=env, timeout=120)
+        run([aapt2, "dump", "packagename", str(signed)], log, expected=package, env=env)
+        apks.append(str(signed))
+    return apks
+
+
+def check_fixtures_absent(shell, user):
+    installed = shell("pm", "list", "packages", "-u", "--user", user, FIXTURE_PREFIX).splitlines()
+    for package in FIXTURES:
+        if f"package:{package}" in installed:
+            raise RunError(f"Swap fixture {package} already exists on the target")
 
 
 def select_target(adb, args):
@@ -112,11 +202,7 @@ def check_target(shell):
 
 
 def build(log):
-    env = os.environ.copy()
-    if os.name == "nt" and not env.get("JAVA_HOME"):
-        jbr = Path(env.get("ProgramFiles", r"C:\Program Files")) / "Android" / "Android Studio" / "jbr"
-        if (jbr / "bin" / "java.exe").is_file():
-            env["JAVA_HOME"] = str(jbr)
+    env = java_env()
     wrapper = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
     command = [str(wrapper)] if os.name == "nt" else ["sh", str(wrapper)]
     run(command + [
@@ -175,10 +261,12 @@ def preserve_accessibility(shell, user, register):
         register(f"Restore {key}", restore_setting, shell, user, key, previous)
 
 
-def instrument(shell, user, profile, mirror=False, endurance=0, cross_app_only=False):
+def instrument(shell, user, profile, mirror=False, endurance=0, cross_app_only=False, swap_only=False):
     test_class = "EmulatorTests" if profile == "emulator" else "PhysicalThorTests"
     required_classes = (test_class, *SUPPORT_CLASSES)
-    if cross_app_only:
+    if swap_only:
+        required_classes = ("SwapDeviceTests",)
+    elif cross_app_only:
         required_classes = ("CrossAppTouchTests",)
     elif profile == "emulator":
         required_classes += ("CrossAppTouchTests",)
@@ -193,9 +281,12 @@ def instrument(shell, user, profile, mirror=False, endurance=0, cross_app_only=F
               flush=True)
     if endurance:
         options += ["-e", "enduranceSeconds", str(endurance)]
+    if swap_only:
+        options += ["-e", "fixtureA", FIXTURES[0], "-e", "fixtureB", FIXTURES[1],
+                    "-e", "fixtureC", FIXTURES[2]]
     # The emulator suite adds lifecycle, lock and gesture-delivery tests, so allow more time.
     # The cursor classes add a few minutes on each profile.
-    base_timeout = 480 if mirror else 1080 if profile == "emulator" else 600
+    base_timeout = 300 if swap_only else 480 if mirror else 1080 if profile == "emulator" else 600
     output = shell(
         "am", "instrument", "--user", user, "-w", "-r",
         "-e", "profile", profile, "-e", "class", selection, *options, RUNNER,
@@ -265,6 +356,10 @@ def execute(adb, args, log):
     if select_target(adb, args) != serial:
         raise RunError("Target selection changed during the build")
     user = check_target(shell)
+    fixture_apks = []
+    if args.swap_only:
+        fixture_apks = build_fixtures(log)
+        check_fixtures_absent(shell, user)
     errors = []
     with ExitStack() as cleanup:
         def register(label, action, *values, **options):
@@ -283,11 +378,15 @@ def execute(adb, args, log):
                 register(f"Uninstall {package}", target, "uninstall", package, expected="Success")
             shell("appops", "set", "--user", user, APP, "SYSTEM_ALERT_WINDOW", "allow")
             shell("pm", "grant", "--user", user, APP, "android.permission.POST_NOTIFICATIONS")
+            for package, path in zip(FIXTURES, fixture_apks):
+                target("install", "-R", "--user", user, path, expected="Success", timeout=120)
+                register(f"Uninstall {package}", target, "uninstall", package, expected="Success")
             if args.profile == "emulator":
                 prepare_emulator(shell, user, register)
-            if args.profile == "emulator" or args.mirror:
+            if args.profile == "emulator" or args.mirror or args.swap_only:
                 preserve_accessibility(shell, user, register)
-            result = instrument(shell, user, args.profile, args.mirror, args.endurance_seconds, args.cross_app_only)
+            result = instrument(shell, user, args.profile, args.mirror, args.endurance_seconds,
+                                args.cross_app_only, args.swap_only)
         except (RunError, OSError, ValueError, subprocess.SubprocessError) as error:
             errors.append(str(error))
     if errors:
@@ -301,11 +400,15 @@ def main():
     parser.add_argument("--serial", help="Target serial from adb devices")
     parser.add_argument("--mirror", action="store_true", help="Include the Thor mirror test with manual capture consent")
     parser.add_argument("--cross-app-only", action="store_true", help="Run only the cross-app touch instrumentation test")
+    parser.add_argument("--swap-only", action="store_true",
+                        help="Run only SwapDeviceTests with three disposable launcher fixtures (no recording)")
     parser.add_argument(
         "--endurance-seconds", type=int, default=0, metavar="N",
         help="Keep refreshing and PixelCopy-checking the mirror for N extra seconds (emulator, or device --mirror)",
     )
     args = parser.parse_args()
+    if args.swap_only and (args.mirror or args.cross_app_only or args.endurance_seconds):
+        parser.error("--swap-only cannot be combined with --mirror, --cross-app-only or endurance")
     if args.cross_app_only and (args.profile != "emulator" or args.endurance_seconds):
         parser.error("--cross-app-only requires the emulator profile and cannot be combined with endurance")
     if args.mirror and args.profile != "device":

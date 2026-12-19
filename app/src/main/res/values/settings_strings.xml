@@ -74,6 +74,8 @@
     <string name="light_off_keep_controls">Keep controller element ON when Light Off</string>
     <string name="light_off_hide_bottom">Hide bottom screen light bulb button when light off</string>
     <string name="light_off_show_primary">Show light bulb button on primary screen when light off</string>
+    <string name="swap_use_root_helper">Use AYN root helper for swap</string>
+    <string name="swap_use_root_helper_explanation">Accessibility uses package names from both screens by default. Apps may restart. Turn this on to use the AYN root helper only when you tap SWAP.</string>
     <string name="group_zoom">Zoom</string>
     <string name="group_zoom_subtitle">Pinch gesture tuning for zoom buttons</string>
     <string name="zoom_strength">Zoom gesture strength (%)</string>

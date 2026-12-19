@@ -29,6 +29,19 @@ Run `python tools/device_tests.py emulator --cross-app-only` to isolate overlap 
 
 If the overlap priority check fails, look for `Recent overlap events` in the runner's saved failure log. For a longer trace after either outcome, run `adb -s <emulator-serial> logcat -d -s OverlapTrace:I`. Each command lists the button and pad bounds, visibility, alpha and app-requested window touchability. The trace includes touch recipients, the first move per view, click callbacks, preference changes and the first pad cursor movement per gesture. A missing touch means no instrumented overlay reported it. Only the separate receiver test confirms delivery to another app.
 
+### Screen swap tests
+
+```powershell
+python tools/device_tests.py emulator --swap-only
+python tools/device_tests.py device --swap-only
+```
+
+The run builds and installs three disposable launcher fixtures with no HOME filter, so no defaults change. It temporarily enables the isolated accessibility service, swaps the fixtures between displays and back, and checks that preflight rejection launches nothing. It also checks that a failed second launch restores the original placement, and that a protected app left on top reports failure without a recovery launch. It never starts capture, refuses to launch anything except the fixtures, and removes the fixtures and restores accessibility settings afterward. Only the root bridge is fake; root consent and system focus settings stay untouched.
+
+Focus regression tests start a fixture on each display and move it across and back. An independent read of `dumpsys input` (`FocusedDisplayId`) must show the expected display, stable for about a second. `FOCUS_FAILED` never passes. `FOCUS_UNVERIFIED` passes only when that read confirms the display. The tests never write the focus lock setting. An explicit `FOCUS_LOCKED` result ends the focus check after the placement check.
+
+Root dispatch is covered only by a fake in-process bridge that runs the production `SwapDispatch` in opt-in mode. The real helper, root and settings are never touched, and no personal apps or synthetic taps are used. Use an otherwise idle target.
+
 ### One recording approval on the Thor
 
 Use `device --mirror` for all ordinary physical checks plus mirror coverage. End any active recording and keep private content off the display. The runner temporarily adds the isolated gesture service and restores the previous accessibility settings during cleanup. Keep USB connected until it finishes.

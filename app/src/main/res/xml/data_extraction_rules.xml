@@ -4,16 +4,15 @@
    for details.
 -->
 <data-extraction-rules>
+    <!-- Root helper consent must never be restored from a backup or device transfer. -->
     <cloud-backup>
+        <exclude domain="sharedpref" path="swap_helper_consent.xml" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
         -->
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="sharedpref" path="swap_helper_consent.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

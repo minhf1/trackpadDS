@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -27,6 +28,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.SharedPreferences
@@ -45,6 +47,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -101,6 +104,8 @@ class PointerService : Service() {
     private val positionPrefs by lazy {
         getSharedPreferences(Stores.POSITIONS, MODE_PRIVATE)
     }
+    // Root helper consent: separate private file, never part of settings backup or import.
+    private val swapPrefs by lazy { getSharedPreferences(SwapMode.STORE, MODE_PRIVATE) }
     private val uiPrefListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (PrefRefresh.classify(key)) {
@@ -821,8 +826,89 @@ class PointerService : Service() {
                 policy = policy.toggleVisibility()
                 renderControls()
             }
-            Control.SWAP -> Unit // Experimental control has no safe app selection yet.
+            Control.SWAP -> requestSwap()
         }
+    }
+
+    private var swapJob: Job? = null
+
+    /** Runs one swap on the IO scope and shows its result; taps are ignored until it completes. */
+    private fun requestSwap() {
+        if (swapJob?.isActive == true) return
+        // Consent is captured here, at the tap, so a change queued before the coroutine runs cannot
+        // elevate this swap. SwapDispatch rechecks it before each privileged step.
+        val rootOptIn = SwapMode.rootHelperEnabled(swapPrefs)
+        swapJob = serviceScope.launch {
+            val result = try {
+                swap(rootOptIn)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("PointerService", "Swap failed", e)
+                SwapResult.FAILED
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(this@PointerService, result.message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /**
+     * Runs on a worker thread and performs one complete swap, including checks and recovery.
+     * After verifying the destination, return SwapResult.MOVED. If recovery restored the original
+     * layout, return SwapResult.RECOVERED. If the move succeeded but focus failed, return
+     * SwapResult.FOCUS_FAILED, or SwapResult.FOCUS_LOCKED when a system setting locks focus.
+     * The button displays the result once and never retries.
+     */
+    private suspend fun swap(rootOptIn: Boolean): SwapResult {
+        val secondary = secondaryDisplay()?.displayId ?: padDisplayId.takeIf { it >= 0 }
+            ?: return SwapResult.UNAVAILABLE
+        // Exactly one mode, chosen by consent at the tap. There is no fallback between them.
+        return SwapDispatch(
+            primaryDisplayId = Display.DEFAULT_DISPLAY,
+            consentNow = { SwapMode.rootHelperEnabled(swapPrefs) },
+            isDisplayValid = { id ->
+                id >= 0 && getSystemService(DisplayManager::class.java).getDisplay(id) != null
+            },
+            accessibilitySwap = { accessibilitySwap(it) },
+            bridge = object : SwapBridgeCalls {
+                override fun isAvailable() = PServiceBridge.isAvailable()
+                override fun warmUp() { PServiceBridge.warmUp() }
+                override fun resolveHome(): String = packageManager.resolveActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                    PackageManager.MATCH_DEFAULT_ONLY
+                )?.activityInfo?.packageName ?: "-"
+                override fun run(home: String, focus: String): String? {
+                    // Always "-1": the helper only moves apps. SwapDispatch applies focus afterwards.
+                    val out = PServiceBridge.runEntryPoint(
+                        this@PointerService, RootSwap::class.java.name,
+                        "swap", Display.DEFAULT_DISPLAY.toString(), secondary.toString(), focus, home
+                    )
+                    Log.d("PointerService", "swap: $out")
+                    return out
+                }
+            },
+            focusLocked = { ScreenFocusLock.read(this@PointerService) },
+            preFocus = { upper, lower ->
+                try {
+                    PointerAccessibilityService.instance?.takeIf { it.isConnected() }
+                        ?.observeInputFocus(upper, lower)
+                } catch (e: Exception) {
+                    Log.w("PointerService", "Pre-swap focus read failed", e)
+                    null
+                }
+            },
+            tracker = swapFocusTracker,
+            focusHost = { PointerAccessibilityService.instance?.takeIf { it.isConnected() } }
+        ).dispatch(secondary, rootOptIn)
+    }
+
+    /** Which app last received the controller. Per service instance, never persisted. */
+    private val swapFocusTracker = SwapFocusTracker()
+
+    private fun accessibilitySwap(secondary: Int): SwapResult {
+        val service = PointerAccessibilityService.instance ?: return SwapResult.UNAVAILABLE
+        return AccessibilitySwap(service, packageName, secondary, tracker = swapFocusTracker).run()
     }
 
     private fun renderControls() {

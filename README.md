@@ -43,6 +43,12 @@ Discord support server: https://discord.gg/MzwXzC4K6s
 - Enable the mirror toggle to display the primary screen on the bottom screen.
 - Touch input on the bottom screen is replicated to the primary screen.
 
+### Screen swap
+
+- Swap is off by default. Enable it in settings to get a button that exchanges the apps on the two screens.
+- The Accessibility service checks the package names of the front window on each screen. It may restart apps when it moves them. A controller focus lock is honored.
+- Root swap is a separate opt-in. When enabled, the app contacts the device firmware's helper only when you press SWAP. There is no automatic fallback to root if the Accessibility swap fails.
+
 ## Installing the app
 There are 2 ways you can get the app:
 - You can get the pre-built APK in Release section and side-load it to your devices.
